@@ -8,11 +8,21 @@ A security-focused AI agent distribution built on ZCode: penetration testing, re
 
 ## 特性 / Features
 
-### 内置安全团队（多智能体自动协同）
-- **9 个专家子智能体**：`zkali-recon`（侦察）、`zkali-reverse`（逆向）、`zkali-pwn`（二进制利用）、`zkali-web`（Web 渗透）、`zkali-ctf`（CTF 解题）、`zkali-audit`（代码审计）、`zkali-red`（红队）、`zkali-blue`（蓝队防守）、`zkali-proxy`（代理轮换）
-- **三层自动路由**：系统提示词常驻调度指令 + SessionStart hook 注入武器矩阵 + 子智能体 description 域路由——任务下发后主 agent 自动拆派，无需点名
-- **10 个技能**（作战内核 + 8 域方法论 + 实验室规范）、**7 个斜杠命令**（`/recon /reverse /pwn /ctf /audit /redops /engagement`）
-- **zkali-toolbox MCP**：武器探测（150+ 工具）、白名单受控执行、CTF 密码学台、作战日志——SEA/桌面打包态经 `__zcode-plugin-host` 自举，目标机无需 Node
+### 内置安全团队 v2（全面适配 ZCode v4 多智能体 + UI Plugin + Dynamic Workflows）
+- **12 个专家子智能体**（ZCode v4 Profile 契约：全量 MCP 武器解锁、专属身份色、预挂载技能与项目级记忆）：
+  `zkali-recon`（侦察）· `zkali-web`（Web/API 渗透）· `zkali-pwn`（二进制利用）· `zkali-reverse`（逆向工程）· `zkali-mobile`（移动/APK/Frida）· `zkali-cloud`（云原生/K8s/供应链）· `zkali-ctf`（CTF 全题型）· `zkali-audit`（白盒代码审计）· `zkali-red`（授权红队）· `zkali-blue`（蓝队取证与规则）· `zkali-proxy`（隧道与代理轮换）· `zkali-report`（CVSS v3.1 评估总编）
+- **原生「网安作战台 (War Room)」会话侧栏 UI 插件**：基于 ZCode v4 MCP Apps 协议（`ui://zkali/warroom.html`），实时展示工作区作战态势、本地号池/网关在线状态、战果时间线（支持一键引用至对话上下文与派发深挖）、密码/CVSS/CIDR/载荷工作台与小队一键派单
+- **14 个领域技能**（含 ZCode v4 `Dynamic Workflows` 多阶段并行安全流水线模板 `zkali-workflows`）与 **12 个战术斜杠命令**（`/recon /bootscope /reverse /pwn /mobile /cloud /ctf /audit /redops /secflow /report /engagement`）
+- **zkali-toolbox v2 零依赖安全武器库（10 项 MCP 工具）**：
+  - `zkali_detect`（毫秒级无子进程探测 8 类 180+ 安全二进制）· `zkali_run`（白名单无 Shell 注入受控执行）
+  - `zkali_http`（战术 HTTP/API 重放、逐跳重定向、TLS 证书 SAN 提取、安全响应头与 CORS 反射越权审计、HTTP/SOCKS5 代理）
+  - `zkali_recon_net`（纯 Node 高并发 TCP 端口/Banner 扫描 + DNS 全记录解析与泛解析过滤子域枚举）
+  - `zkali_bootscope`（Spring Boot Actuator/Swagger/Druid 67 条未授权端点与绕过变体扫描）
+  - `zkali_binary_inspect`（纯 Node ELF/PE/Mach-O/APK/IPA 保护机制、区段香农熵、加固壳/Flutter/IL2CPP 特征与高价值字符串静态分诊）
+  - `zkali_secret_scan`（云厂商 AKSK、私钥、Token、数据库连接串与高危 SAST Sink 高速扫描）
+  - `zkali_crypto`（编解码、CRC32/MD5~SHA3、HMAC、AES-CBC/ECB/GCM、RC4、XOR 爆破、JWT 解析与签发）
+  - `zkali_payload`（靶场反连命令对、Web 验证向量、CIDR 计算、标准 CVSS v3.1 精确算分、YARA/Sigma/Suricata 检测规则生成）
+  - `zkali_journal`（作战时间线留痕与工作区生命周期管理，自动生成 `.zkali/.gitignore` 防敏感战果误提交 Git）
 
 ### Allin 聚合网关（26 家供应商统一出口）
 
@@ -42,10 +52,10 @@ ZCode 供应商支持 Z.ai / BigModel 双站点选择，亦可批量导入 API K
 
 ![OpenCodeZen 号池](docs/images/opencodezen-pool.png)
 
-### Universal Kernel 预置
-`universal-kernel-v31.md`（277 KB）逐字节内嵌于 `@zcode/shared`，双路注入：
-- **个性化路**：`~/.zcode/AGENTS.md` 缺失/空白时兜底注入（用户文件非空时让位）
-- **系统提示词路**：默认主 agent 在 identity 段后追加稳定 `Universal Kernel` 段（子智能体不受影响）
+### Universal Kernel 预置（自适应上下文窗口与去重）
+`universal-kernel-v31.md`（277 KB）逐字节内嵌于 `@zcode/shared`：
+- **单份去重常驻**：主会话默认注入系统提示词稳定段并自动剔除 `meta_user` 重复兜底副本，工作区 `AGENTS.md` 与用户自定义 `~/.zcode/AGENTS.md` 原样叠加
+- **小窗口自适应**：上下文窗口 `< 160k` 的模型自动切换为 ~32 KB 高杠杆紧凑前缀，`>= 160k` 模型使用完整 277 KB 内核；子智能体默认跳过重复注入以节省并行上下文预算
 
 ### 额度自动领取
 登录态下营销投递命中 `claim_zcode_plan` 动作（晚间 20:00-23:00 的 GLM 免费额度弹窗/banner）即自动走原 verify→submit→权益刷新链路，未登录静默跳过。
@@ -73,9 +83,11 @@ pnpm --filter @zcode/desktop bundle -- --os linux --arch x64
 
 ## 文档 / Docs
 
-- 发行版规格：`docs/zkali/2026-11-04-zkali-plugin-version-1-0-0-spec.md`
-- 构建说明与产物清单：`D:\Devin\zkali\BUILD.md`（独立插件包形态）
-- 上游 ZCode 原始 README：[README.upstream.md](README.upstream.md)；当前同步基线 **ZCode v4.0.0**（2026-11-23）
+- v2.0 架构适配与网安团队升级规格：[2026-12-06-zkali-v2-zcode-v4-architecture-spec.md](docs/zkali/2026-12-06-zkali-v2-zcode-v4-architecture-spec.md)
+- Allin 聚合网关规格：[2026-11-18-allin-gateway-spec.md](docs/zkali/2026-11-18-allin-gateway-spec.md)
+- OpenCodeZen 免费号池规格：[2026-11-08-opencodezen-pool-spec.md](docs/zkali/2026-11-08-opencodezen-pool-spec.md)
+- 初版内置安全团队规格：[2026-11-04-zkali-plugin-version-1-0-0-spec.md](docs/zkali/2026-11-04-zkali-plugin-version-1-0-0-spec.md)
+- 上游 ZCode 原始 README：[README.upstream.md](README.upstream.md)；当前同步基线 **ZCode v4.0.0**（`a4b44451`）
 
 ## 许可 / License
 

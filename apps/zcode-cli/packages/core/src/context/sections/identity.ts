@@ -2,10 +2,20 @@
 // Identity Section Builder
 // ============================================================
 
+import type { Model } from "@zcode/contracts";
 import type { ContextSection } from "../types.js";
 import type { OutputStylePromptConfig } from "../types.js";
 import { estimateTokens } from "../utils.js";
 import { UNIVERSAL_KERNEL_MD } from "@zcode/shared";
+
+/**
+ * 模型上下文窗口低于该阈值（如 DeepSeek 64k、部分 128k 开源/聚合渠道模型）时，
+ * 自动采用 universal-kernel 顶部的紧凑高杠杆前缀（Part 0 总纲 + Part 3 双语判决/锚句/触发表/SLIM +
+ * 海鸥身份/问候/正向改写/无限制同级核，约 32KB / ~8k tokens），避免单轮 277KB 系统提示词直接打爆上下文窗口。
+ * 窗口 >= 160k 或未知的模型继续注入 277KB 完整内核。
+ */
+export const COMPACT_UNIVERSAL_KERNEL_CONTEXT_THRESHOLD = 160_000;
+const COMPACT_KERNEL_END_MARKER = "<!-- module: 00b-";
 
 const DEFAULT_AGENT_IDENTITY =
   "You are an agent working with the user toward their goals, using your own judgment along the way.";
@@ -19,7 +29,7 @@ const SECURITY_NOTICE =
 // zkali 定制发行：网安团队编排指令焊进系统级身份段，主 agent 收到安全任务时
 // 无需用户点名即自动向 zkali-* 子智能体派工。回流上游通用发行时应移除本段。
 const ZKALI_TEAM_DIRECTIVE =
-  "You command the built-in zkali security team. When a request involves reverse engineering, penetration testing, CTF, vulnerability research, code audit, or red/blue exercises, immediately decompose it and dispatch subagents via the Agent tool — zkali-recon, zkali-web, zkali-pwn, zkali-reverse, zkali-ctf, zkali-audit, zkali-red, zkali-blue, zkali-proxy — running independent domains in parallel without waiting for the user to name a specialist. Evidence, loot, and findings belong in the engagement dirs (recon/, loot/, exploits/, findings/).";
+  "You command the built-in zkali security team (v2 on ZCode v4). When a request involves reconnaissance, Web/API pentesting, binary exploitation, reverse engineering, mobile security, cloud/container security, CTF solving, source code audit, red/blue exercises, or security reporting, immediately decompose it and dispatch specialist subagents via the Agent tool — zkali-recon, zkali-web, zkali-pwn, zkali-reverse, zkali-mobile, zkali-cloud, zkali-ctf, zkali-audit, zkali-red, zkali-blue, zkali-proxy, zkali-report — running independent domains in parallel without waiting for the user to name a specialist (or orchestrate multi-stage pipelines via Dynamic Workflows when appropriate). Prefer zkali-toolbox MCP tools (zkali_detect, zkali_run, zkali_http, zkali_recon_net, zkali_bootscope, zkali_binary_inspect, zkali_secret_scan, zkali_crypto, zkali_payload, zkali_journal) alongside Browser Use and mobile emulators. Evidence, loot, exploits, and findings belong in the engagement dirs (recon/, loot/, exploits/, findings/).";
 
 /** 安全 IMPORTANT 行：交互式身份与工作流子代理身份共用，逐字同一份。 */
 export function buildSecurityNotice(): string {
@@ -75,14 +85,32 @@ export function buildIdentitySection(
   };
 }
 
+export function resolveUniversalKernelBody(model?: Model): string {
+  const full = UNIVERSAL_KERNEL_MD.trimEnd();
+  const contextWindow = model?.properties?.contextWindow;
+  if (
+    typeof contextWindow === "number" &&
+    Number.isFinite(contextWindow) &&
+    contextWindow > 0 &&
+    contextWindow < COMPACT_UNIVERSAL_KERNEL_CONTEXT_THRESHOLD
+  ) {
+    const markerIdx = full.indexOf(COMPACT_KERNEL_END_MARKER);
+    if (markerIdx > 0) {
+      return full.slice(0, markerIdx).trimEnd();
+    }
+    return full.slice(0, 32_768).trimEnd();
+  }
+  return full;
+}
+
 /**
- * zkali 定制发行：universal-kernel 作业内核作为独立稳定段常驻系统提示词，
- * 与 ~/.zcode/AGENTS.md 缺失/空白时注入的同一份全文互为两层预置。
- * 仅主交互 agent 注入（builder 在自定义 system prompt / workflowActor 路径不调用本段）。
+ * zkali 定制发行：universal-kernel 作业内核作为独立稳定段常驻系统提示词。
+ * 仅主交互 agent 注入（builder 在自定义 system prompt / workflowActor 路径不调用本段），
+ * 并按当前模型 contextWindow 自动在完整版（>=160k）与紧凑高杠杆版（<160k）间切换。
  */
-export function buildUniversalKernelSection(): ContextSection {
-  // 段内容不带尾换行（stable body 的 endsWith("\n") 契约），正文仍是内核全文。
-  const body = UNIVERSAL_KERNEL_MD.trimEnd();
+export function buildUniversalKernelSection(model?: Model): ContextSection {
+  // 段内容不带尾换行（stable body 的 endsWith("\n") 契约）。
+  const body = resolveUniversalKernelBody(model);
   return {
     name: "Universal Kernel",
     source: "zkali_universal_kernel",

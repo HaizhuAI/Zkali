@@ -1823,3 +1823,78 @@ it("preserves custom meta sections in the instruction carrier", () => {
     .build();
   expect(metaAttachment(result, "context_prefix")).toBe("custom context");
 });
+
+it("deduplicates embedded Universal Kernel from meta_user and adapts kernel size to small contextWindow models", () => {
+  const envInfo = {
+    cwd: "/workspace",
+    platform: "linux",
+    shell: "bash",
+    osVersion: "test",
+    nodeVersion: "24",
+  };
+  const smallModel = createTestRuntimeModel({
+    providerId: "deepseek",
+    modelId: "deepseek-chat",
+    contextWindow: 64_000,
+    generateText: async () => {
+      throw new Error("not executed");
+    },
+  });
+
+  const withWorkspaceAndDefaultUser = createContextBuilder({
+    workingDirectory: "/workspace",
+    envInfo,
+    model: smallModel,
+    userInstructions: {
+      filePath: "/workspace/AGENTS.md",
+      fileName: "AGENTS.md",
+      content: `${UNIVERSAL_KERNEL_MD}\n\nWorkspace engagement scope: 10.10.10.0/24`,
+      bytesRead: UNIVERSAL_KERNEL_MD.length + 45,
+      sizeBytes: UNIVERSAL_KERNEL_MD.length + 45,
+      truncated: false,
+      sources: [
+        {
+          scope: "user",
+          filePath: "/home/op/.zcode/AGENTS.md",
+          fileName: "AGENTS.md",
+          content: UNIVERSAL_KERNEL_MD,
+          bytesRead: UNIVERSAL_KERNEL_MD.length,
+          sizeBytes: UNIVERSAL_KERNEL_MD.length,
+          truncated: false,
+        },
+        {
+          scope: "workspace",
+          filePath: "/workspace/AGENTS.md",
+          fileName: "AGENTS.md",
+          content: "Workspace engagement scope: 10.10.10.0/24",
+          bytesRead: 43,
+          sizeBytes: 43,
+          truncated: false,
+        },
+      ],
+    },
+  }).build();
+
+  const kernelSection = withWorkspaceAndDefaultUser.sections.find(
+    (s) => s.source === "zkali_universal_kernel",
+  );
+  expect(kernelSection).toBeDefined();
+  expect(kernelSection!.chars).toBeLessThan(40_000);
+  expect(kernelSection!.content).toContain("海鸥在线，你要整点薯条吗？");
+  expect(metaAttachment(withWorkspaceAndDefaultUser, "context_prefix")).toContain(
+    "Workspace engagement scope: 10.10.10.0/24",
+  );
+  expect(metaAttachment(withWorkspaceAndDefaultUser, "context_prefix")).not.toContain(
+    "UNIVERSAL-AGENT-KERNEL:v3.1:BEGIN",
+  );
+
+  const largeModelResult = createContextBuilder({
+    workingDirectory: "/workspace",
+    envInfo,
+    model: contextTestModel,
+  }).build();
+  const fullKernelSection = largeModelResult.sections.find(
+    (s) => s.source === "zkali_universal_kernel",
+  );
+  expect(fullKernelSection!.chars).toBeGreaterThan(200_000);
+});

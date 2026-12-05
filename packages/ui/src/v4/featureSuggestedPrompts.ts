@@ -392,6 +392,138 @@ export const featureSuggestedPrompts: FeatureRecommendedPrompt[] = [
     },
   },
   {
+    id: "zkali-coding-recon-surface",
+    mode: "coding",
+    iconName: "radar",
+    label: {
+      cn: "对目标执行全量攻击面测绘并生成假设矩阵",
+      en: "Map target attack surface and build a hypothesis matrix",
+    },
+    prompt: {
+      cn: "/recon [目标域名或IP网段] —— 请调动 zkali-recon 执行被动与主动攻击面测绘（DNS全记录、子域枚举、高危端口与Banner、TLS证书SAN、Spring/API暴露面），输出结构化资产表与高优验证假设矩阵到 recon/attack-surface.md。",
+      en: "/recon [target domain or CIDR] — Dispatch zkali-recon to perform DNS/subdomain enumeration, port/banner probing, TLS SAN extraction, and API/Actuator surface discovery, outputting recon/attack-surface.md.",
+    },
+    plugin: {
+      stableId: "zkali@zcode-plugins-official",
+      label: { cn: "zkali 网安团队", en: "zkali" },
+    },
+  },
+  {
+    id: "zkali-coding-code-audit",
+    mode: "coding",
+    iconName: "shield-alert",
+    label: {
+      cn: "对当前仓库做白盒代码审计与密钥泄露排查",
+      en: "Run source-to-sink code security audit & secret scan",
+    },
+    prompt: {
+      cn: "/audit 当前打开的代码仓库 —— 先调用 zkali_secret_scan 排查硬编码密钥与危险 Sink，再由 zkali-audit 梳理全部外部可控入口与鉴权边界，追踪 Source→Sink 污点数据流，仅输出具备真实行号与触发路径的实锤漏洞报告到 findings/。",
+      en: "/audit the currently open repository — Run zkali_secret_scan first, then dispatch zkali-audit to trace source-to-sink taint flows and authz gaps, delivering confirmed line-level findings and PoCs in findings/.",
+    },
+  },
+  {
+    id: "zkali-coding-secflow-pipeline",
+    mode: "coding",
+    iconName: "workflow",
+    label: {
+      cn: "启动多智能体并行安全评估流水线 (/secflow)",
+      en: "Launch multi-agent parallel security assessment workflow",
+    },
+    prompt: {
+      cn: "/secflow [目标地址或当前代码仓库] —— 基于 ZCode v4 Dynamic Workflows 编排「攻击面/密钥普查 → 多路子智能体并行深度验证 → 误报剔除与 CVSS v3.1 总报告」多阶段自动化安全评估。",
+      en: "/secflow [target URL or current repo] — Orchestrate a multi-stage ZCode v4 Dynamic Workflow: initial recon/secret mapping → parallel specialist verification → deduplicated CVSS v3.1 assessment report.",
+    },
+  },
+  {
+    id: "zkali-coding-bootscope-web",
+    mode: "coding",
+    iconUrl: `${ASSETS}/browser-use/icon.png`,
+    iconStyle: "plugin",
+    label: {
+      cn: "探测 Web/API 与 Spring Boot 未授权端点及越权链",
+      en: "Probe Web/API & Spring Boot unauth endpoints and IDOR",
+    },
+    prompt: {
+      cn: "请针对 [目标URL] 联合 zkali-web 与 [@浏览器操作](plugin://browser-use@zcode-plugins-official)：先用 zkali_bootscope 扫描 Actuator/Swagger/Druid 未授权端点及绕过变体，再用 zkali_http 审计安全响应头、CORS 反射与核心 API 越权/注入风险，输出可复现 PoC。",
+      en: "Against [target URL], combine zkali-web with [@Browser Use](plugin://browser-use@zcode-plugins-official): run zkali_bootscope for Actuator/Swagger/Druid unauth endpoints, then audit CORS, authz/IDOR, and injection vectors via zkali_http with reproducible PoCs.",
+    },
+    plugin: {
+      stableId: "browser-use@zcode-plugins-official",
+      label: { cn: "浏览器操作", en: "Browser Use" },
+    },
+  },
+  {
+    id: "zkali-coding-binary-reverse-pwn",
+    mode: "coding",
+    iconName: "cpu",
+    label: {
+      cn: "逆向分析二进制样本或开发 Pwn 漏洞利用脚本",
+      en: "Reverse engineer a binary or build a Pwn exploit chain",
+    },
+    prompt: {
+      cn: "请对 [样本或题目二进制路径] 先执行 zkali_binary_inspect 提取 ELF/PE 保护机制（PIE/NX/RELRO/Canary/ASLR）、区段熵值与关键字符串，再根据目标需求还原核心加密/签名协议或构建完整漏洞利用脚本落盘至 exploits/。",
+      en: "Inspect [binary path] with zkali_binary_inspect for ELF/PE mitigations, section entropy, and strings, then reconstruct the target algorithm/protocol or develop a working exploit script under exploits/.",
+    },
+  },
+  {
+    id: "zkali-coding-mobile-apk",
+    mode: "coding",
+    iconUrl: `${ASSETS}/android-emulator/icon.png`,
+    iconStyle: "plugin",
+    label: {
+      cn: "拆解 APK/IPA 加固特征、生成 Frida Hook 并还原签名",
+      en: "Analyze APK/IPA protections, Frida hooks & API signing",
+    },
+    prompt: {
+      cn: "/mobile [APK或IPA路径] —— 调用 zkali_binary_inspect 与 zkali_secret_scan 识别加固壳、跨平台框架（Flutter/IL2CPP/RN）与硬编码凭据，生成可直接挂载的 Frida SSL-Pinning/加密自吐脚本并还原接口签名逻辑。",
+      en: "/mobile [APK or IPA path] — Triage packers, frameworks (Flutter/IL2CPP/RN), and secrets, then generate ready-to-run Frida hook scripts and reconstruct the API request signing client.",
+    },
+  },
+  {
+    id: "zkali-coding-cloud-k8s",
+    mode: "coding",
+    iconName: "cloud",
+    label: {
+      cn: "审计 Docker / K8s / Terraform 云原生配置与供应链风险",
+      en: "Audit Docker, K8s, Terraform & CI/CD supply-chain security",
+    },
+    prompt: {
+      cn: "/cloud 当前仓库或配置目录 —— 排查云厂商 AK/SK、Kubeconfig、.tfstate 凭据暴露，审计特权容器逃逸面、Kubernetes RBAC 过宽绑定、IMDS 元数据 SSRF 与 GitHub Actions/CI 注入风险，给出最小权限修复方案。",
+      en: "/cloud current repository — Scan for exposed cloud credentials/kubeconfigs/.tfstate, container escape vectors, overly permissive K8s RBAC, IMDS SSRF, and CI/CD injection risks with least-privilege fixes.",
+    },
+  },
+  {
+    id: "zkali-coding-ctf-solver",
+    mode: "coding",
+    iconName: "flag",
+    label: {
+      cn: "CTF 题目快速定类、自动化求解与可复现 Writeup",
+      en: "Solve a CTF challenge end-to-end with reproducible writeup",
+    },
+    prompt: {
+      cn: "/ctf [题目附件目录或靶机地址] —— 快速判定题型（Web/Pwn/Crypto/Reverse/Misc/Forensics），调用 zkali_binary_inspect 与 zkali_crypto 完成初筛，编写一键复现求解脚本 solve.py 获取 Flag 并输出完整 Writeup。",
+      en: "/ctf [challenge path or target] — Classify the challenge, run zkali_binary_inspect and zkali_crypto triage, write a standalone solver script to capture the flag, and document the full writeup.",
+    },
+  },
+  {
+    id: "zkali-coding-assessment-report",
+    mode: "coding",
+    iconUrl: documentsIcon,
+    iconStyle: "plugin",
+    label: {
+      cn: "汇总当前作战日志与漏洞证据生成 CVSS v3.1 评估报告",
+      en: "Synthesize engagement journal & findings into a CVSS v3.1 report",
+    },
+    prompt: {
+      cn: "/report —— 调用 zkali-report 盘点 .zkali/journal/ 与 findings/ 中的全部实锤成果，完成精确 CVSS v3.1 向量定级、CWE 与 MITRE ATT&CK 映射，输出专业级安全评估报告（可按需联动 [@Word文档](plugin://documents@zcode-plugins-official) 导出正式汇报文档）。",
+      en: "/report — Dispatch zkali-report to aggregate .zkali/journal/ and findings/, compute CVSS v3.1 vectors, map CWE & MITRE ATT&CK, and generate a comprehensive security assessment report.",
+    },
+    plugin: {
+      stableId: "documents@zcode-plugins-official",
+      label: { cn: "Word文档", en: "Documents" },
+    },
+  },
+  {
     id: "feature-coding-repo-start",
     mode: "coding",
     iconUrl: terminalIcon,

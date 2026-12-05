@@ -1,5 +1,5 @@
 {
-  "description": "zkali engagement hooks — 会话启动时初始化作战工作区并把工具矩阵注入上下文。",
+  "description": "zkali v2 engagement hooks — 毫秒级武器矩阵注入与受控命令留痕。",
   "hooks": {
     "SessionStart": [
       {
@@ -7,20 +7,20 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/session-init.mjs\"",
+            "command": "node \"${ZCODE_PLUGIN_ROOT}/scripts/session-init.mjs\"",
             "timeout": 15,
-            "statusMessage": "初始化 zkali 作战工作区"
+            "statusMessage": "初始化 zkali 网安战队态势"
           }
         ]
       }
     ],
     "PostToolUse": [
       {
-        "matcher": "Bash",
+        "matcher": "Bash|mcp__plugin_zkali_zkali-toolbox__zkali_run|mcp__plugin_zkali_zkali-toolbox__zkali_bootscope",
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/cmd-journal.mjs\"",
+            "command": "node \"${ZCODE_PLUGIN_ROOT}/scripts/cmd-journal.mjs\"",
             "timeout": 10,
             "async": true
           }

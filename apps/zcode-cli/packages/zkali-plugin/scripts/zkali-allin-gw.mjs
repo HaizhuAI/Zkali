@@ -24,7 +24,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import zlib from "node:zlib";
 
-const VERSION = "1.0.0";
+const VERSION = "1.1.0";
 const DEFAULT_PORT = 17332;
 const HOST = "127.0.0.1";
 const CONFIG_DIR = join(homedir(), ".zcode");
@@ -33,7 +33,9 @@ const STATE_PATH = join(CONFIG_DIR, "zkali-allin.state.json");
 const REQUEST_TIMEOUT_MS = 300_000;
 const STREAM_STALL_MS = 60_000;
 const CONNECT_TIMEOUT_MS = 30_000;
-const MAX_BODY_BYTES = 1_945_600; // APK guard.maxBodyBytes
+const MAX_BODY_BYTES = 33_554_432; // 32 MiB：适配多轮 Agent 工具流、长反编译上下文与截图多模态载荷
+const LEGACY_APK_MAX_BODY_BYTES = 1_945_600;
+const ZCODE_CLIENT_VERSION = "4.0.0";
 
 // ---------------------------------------------------------------------------
 // 供应商目录（移植自 assets/default_config.json；baseUrl 均去尾 /v1 之类由 lane 决定）
@@ -171,6 +173,9 @@ function loadConfig() {
       cfg = { ...d, ...c };
       cfg.server = { ...d.server, ...(c.server || {}) };
       cfg.guard = { ...d.guard, ...(c.guard || {}) };
+      if (cfg.guard.maxBodyBytes === LEGACY_APK_MAX_BODY_BYTES) {
+        cfg.guard.maxBodyBytes = MAX_BODY_BYTES;
+      }
       cfg.privacy = { ...d.privacy, ...(c.privacy || {}) };
       cfg.groups = { ...d.groups, ...(c.groups || {}) };
       cfg.quirks = c.quirks || {};
@@ -476,13 +481,15 @@ function flattenPrompt(messages) {
   return parts.join("\n\n");
 }
 
-// OpenAI chat.completion 构造器
-function openaiCompletion({ id, model, text, reasoning, finish = "stop", usage }) {
-  const msg = { role: "assistant", content: text ?? null };
+// OpenAI chat.completion 构造器（保留 tool_calls 与 reasoning_content）
+function openaiCompletion({ id, model, text, reasoning, toolCalls, finish = "stop", usage }) {
+  const hasTools = Array.isArray(toolCalls) && toolCalls.length > 0;
+  const msg = { role: "assistant", content: text || (hasTools ? null : "") };
   if (reasoning) msg.reasoning_content = reasoning;
+  if (hasTools) msg.tool_calls = toolCalls;
   return { id: id || `chatcmpl-${crypto.randomBytes(8).toString("hex")}`, object: "chat.completion",
            created: Math.floor(now() / 1000), model,
-           choices: [{ index: 0, message: msg, finish_reason: finish }],
+           choices: [{ index: 0, message: msg, finish_reason: hasTools && finish === "stop" ? "tool_calls" : finish }],
            usage: usage || { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 } };
 }
 
@@ -595,24 +602,61 @@ async function laneOpenai(pid, account, model, body, wantStream, proxy, signal) 
   return { kind: wantStream && r.status === 200 ? "openai-sse" : "openai-json", response: r };
 }
 
-// anthropic 官方：openai → /v1/messages 桥接
+// anthropic 官方：openai → /v1/messages 桥接（合并连续 user/tool_result 块，按 content_block index 精确拼接多工具入参）
 async function laneAnthropic(pid, account, model, body, wantStream, proxy, signal) {
   const base = (providerCfg(pid).baseUrl || providerDef(pid)?.baseUrl || "").replace(/\/+$/, "");
   const messages = [];
+  const pushAnthropicMsg = (role, blocks) => {
+    const normalized = Array.isArray(blocks) ? blocks : [{ type: "text", text: String(blocks ?? "") }];
+    if (!normalized.length) return;
+    const prev = messages[messages.length - 1];
+    if (prev && prev.role === role) {
+      if (!Array.isArray(prev.content)) prev.content = [{ type: "text", text: String(prev.content ?? "") }];
+      prev.content.push(...normalized);
+    } else {
+      messages.push({ role, content: normalized });
+    }
+  };
   let system = "";
   for (const m of body.messages || []) {
-    if (["system", "developer"].includes(m.role)) { system += (system ? "\n\n" : "") + (typeof m.content === "string" ? m.content : ""); continue; }
+    if (["system", "developer"].includes(m.role)) {
+      const sysChunk = typeof m.content === "string"
+        ? m.content
+        : Array.isArray(m.content) ? m.content.map((c) => c?.text || "").join("\n") : "";
+      if (sysChunk) system += (system ? "\n\n" : "") + sysChunk;
+      continue;
+    }
     if (m.role === "tool") {
-      messages.push({ role: "user", content: [{ type: "tool_result", tool_use_id: m.tool_call_id, content: String(m.content ?? "") }] });
+      pushAnthropicMsg("user", [{
+        type: "tool_result",
+        tool_use_id: m.tool_call_id || "tool_call",
+        content: typeof m.content === "string" ? m.content : JSON.stringify(m.content ?? ""),
+      }]);
       continue;
     }
     if (m.role === "assistant" && m.tool_calls?.length) {
-      messages.push({ role: "assistant", content: m.tool_calls.map((t) => ({ type: "tool_use", id: t.id, name: t.function?.name, input: safeJson(t.function?.arguments || "{}") || {} })) });
+      const blocks = [];
+      const text = typeof m.content === "string"
+        ? m.content
+        : Array.isArray(m.content) ? m.content.map((c) => c?.text || "").join("\n") : "";
+      if (text) blocks.push({ type: "text", text });
+      for (const t of m.tool_calls) {
+        blocks.push({
+          type: "tool_use",
+          id: t.id || `toolu_${crypto.randomBytes(8).toString("hex")}`,
+          name: t.function?.name || "tool",
+          input: safeJson(t.function?.arguments || "{}") || {},
+        });
+      }
+      pushAnthropicMsg("assistant", blocks);
       continue;
     }
-    messages.push({ role: m.role === "assistant" ? "assistant" : "user", content: typeof m.content === "string" ? m.content : JSON.stringify(m.content) });
+    const textContent = typeof m.content === "string"
+      ? m.content
+      : Array.isArray(m.content) ? m.content.map((c) => c?.text || "").join("\n") : JSON.stringify(m.content ?? "");
+    pushAnthropicMsg(m.role === "assistant" ? "assistant" : "user", [{ type: "text", text: textContent }]);
   }
-  const upstreamBody = { model, max_tokens: body.max_tokens || body.max_completion_tokens || 4096, messages };
+  const upstreamBody = { model, max_tokens: body.max_tokens || body.max_completion_tokens || 8192, messages };
   if (system) upstreamBody.system = system;
   if (body.temperature != null) upstreamBody.temperature = body.temperature;
   if (body.top_p != null) upstreamBody.top_p = body.top_p;
@@ -627,38 +671,84 @@ async function laneAnthropic(pid, account, model, body, wantStream, proxy, signa
   if (r.status !== 200) return { kind: "raw", response: r };
   const raw = (await collectStream(r.stream, STREAM_STALL_MS, signal)).toString("utf8");
   const result = { text: "", reasoning: "", toolCalls: [], finish: "stop", usage: {} };
+  const toolBlockByIndex = new Map();
   for (const line of raw.split("\n")) {
     if (!line.startsWith("data:")) continue;
     const payload = safeJson(line.slice(5).trim());
     if (!payload) continue;
     if (payload.type === "message_start" && payload.message?.usage) {
       result.usage.prompt_tokens = payload.message.usage.input_tokens;
+    } else if (payload.type === "content_block_start" && payload.content_block?.type === "tool_use") {
+      const tc = {
+        id: payload.content_block.id,
+        type: "function",
+        function: {
+          name: payload.content_block.name,
+          arguments:
+            payload.content_block.input && Object.keys(payload.content_block.input).length > 0
+              ? JSON.stringify(payload.content_block.input)
+              : "",
+        },
+      };
+      result.toolCalls.push(tc);
+      if (typeof payload.index === "number") toolBlockByIndex.set(payload.index, tc);
     } else if (payload.type === "content_block_delta") {
       const d = payload.delta || {};
       if (d.type === "text_delta") result.text += d.text || "";
       else if (d.type === "thinking_delta") result.reasoning += d.thinking || "";
       else if (d.type === "input_json_delta") {
-        const tc = result.toolCalls[payload.index] || result.toolCalls[result.toolCalls.length - 1];
+        const tc = toolBlockByIndex.get(payload.index) || result.toolCalls[result.toolCalls.length - 1];
         if (tc) tc.function.arguments += d.partial_json || "";
       }
-    } else if (payload.type === "content_block_start" && payload.content_block?.type === "tool_use") {
-      result.toolCalls.push({ id: payload.content_block.id, type: "function", function: { name: payload.content_block.name, arguments: "" } });
     } else if (payload.type === "message_delta") {
       if (payload.delta?.stop_reason === "tool_use") result.finish = "tool_calls";
       if (payload.usage) result.usage.completion_tokens = payload.usage.output_tokens;
     }
   }
+  for (const tc of result.toolCalls) {
+    if (!tc.function.arguments) tc.function.arguments = "{}";
+  }
+  if (result.toolCalls.length > 0 && result.finish === "stop") result.finish = "tool_calls";
   return { kind: "result", status: 200, result };
 }
 
-// codex：openai → /responses 协议
+// codex：openai → /responses 协议（完整支持多轮 function_call / function_call_output 与流式参数拼接）
 async function laneCodex(pid, account, model, body, wantStream, proxy, signal) {
   const base = (providerCfg(pid).baseUrl || providerDef(pid)?.baseUrl || "https://chatgpt.com/backend-api/codex").replace(/\/+$/, "");
-  const input = (body.messages || []).filter((m) => !["system", "developer"].includes(m.role)).map((m) => ({
-    type: "message", role: m.role === "assistant" ? "assistant" : "user",
-    content: [{ type: m.role === "assistant" ? "output_text" : "input_text", text: typeof m.content === "string" ? m.content : flattenPrompt([m]) }],
-  }));
-  const instructions = (body.messages || []).filter((m) => ["system", "developer"].includes(m.role)).map((m) => typeof m.content === "string" ? m.content : "").join("\n\n");
+  const input = [];
+  for (const m of body.messages || []) {
+    if (["system", "developer"].includes(m.role)) continue;
+    if (m.role === "tool") {
+      input.push({
+        type: "function_call_output",
+        call_id: m.tool_call_id || "call_unknown",
+        output: typeof m.content === "string" ? m.content : JSON.stringify(m.content ?? ""),
+      });
+      continue;
+    }
+    if (m.role === "assistant") {
+      const text = typeof m.content === "string"
+        ? m.content
+        : Array.isArray(m.content) ? m.content.map((c) => c?.text || "").join("") : "";
+      if (text) {
+        input.push({ type: "message", role: "assistant", content: [{ type: "output_text", text }] });
+      }
+      if (Array.isArray(m.tool_calls)) {
+        for (const t of m.tool_calls) {
+          input.push({
+            type: "function_call",
+            call_id: t.id || `call_${crypto.randomBytes(6).toString("hex")}`,
+            name: t.function?.name || "tool",
+            arguments: typeof t.function?.arguments === "string" ? t.function.arguments : JSON.stringify(t.function?.arguments || {}),
+          });
+        }
+      }
+      continue;
+    }
+    const userText = typeof m.content === "string" ? m.content : flattenPrompt([m]);
+    input.push({ type: "message", role: "user", content: [{ type: "input_text", text: userText }] });
+  }
+  const instructions = (body.messages || []).filter((m) => ["system", "developer"].includes(m.role)).map((m) => typeof m.content === "string" ? m.content : (Array.isArray(m.content) ? m.content.map((c) => c?.text || "").join("\n") : "")).join("\n\n");
   const upstreamBody = { model, instructions: instructions || "", input, stream: true, store: false };
   if (body.tools?.length) upstreamBody.tools = body.tools.map((t) => ({ type: "function", name: t.function?.name, description: t.function?.description || "", parameters: t.function?.parameters || {} }));
   const sessionId = account?.fields?.sessionId || crypto.randomUUID();
@@ -675,23 +765,52 @@ async function laneCodex(pid, account, model, body, wantStream, proxy, signal) {
   if (r.status !== 200) return { kind: "raw", response: r };
   const raw = (await collectStream(r.stream, STREAM_STALL_MS, signal)).toString("utf8");
   const result = { text: "", reasoning: "", toolCalls: [], finish: "stop", usage: {} };
+  const callByItemId = new Map();
+  const callByOutputIndex = new Map();
   for (const line of raw.split("\n")) {
     if (!line.startsWith("data:")) continue;
     const ev = safeJson(line.slice(5).trim());
     if (!ev) continue;
     if (ev.type === "response.output_text.delta") result.text += ev.delta || "";
     else if (ev.type === "response.reasoning_summary_text.delta" || ev.type === "response.reasoning_text.delta") result.reasoning += ev.delta || "";
-    else if (ev.type === "response.function_call_arguments.delta") {
-      const tc = result.toolCalls[ev.output_index ?? result.toolCalls.length - 1];
+    else if (ev.type === "response.output_item.added" && ev.item?.type === "function_call") {
+      const tc = {
+        id: ev.item.call_id || ev.item.id || `call_${crypto.randomBytes(6).toString("hex")}`,
+        type: "function",
+        function: { name: ev.item.name || "", arguments: ev.item.arguments || "" },
+      };
+      result.toolCalls.push(tc);
+      if (ev.item.id) callByItemId.set(ev.item.id, tc);
+      if (typeof ev.output_index === "number") callByOutputIndex.set(ev.output_index, tc);
+    } else if (ev.type === "response.function_call_arguments.delta") {
+      const tc = (ev.item_id && callByItemId.get(ev.item_id))
+        || (typeof ev.output_index === "number" && callByOutputIndex.get(ev.output_index))
+        || result.toolCalls[result.toolCalls.length - 1];
       if (tc) tc.function.arguments += ev.delta || "";
     } else if (ev.type === "response.output_item.done" && ev.item?.type === "function_call") {
-      result.toolCalls.push({ id: ev.item.call_id || ev.item.id, type: "function", function: { name: ev.item.name, arguments: ev.item.arguments || "" } });
+      const existing = (ev.item.id && callByItemId.get(ev.item.id))
+        || (typeof ev.output_index === "number" && callByOutputIndex.get(ev.output_index));
+      if (existing) {
+        if (ev.item.call_id) existing.id = ev.item.call_id;
+        if (ev.item.name) existing.function.name = ev.item.name;
+        if (ev.item.arguments) existing.function.arguments = ev.item.arguments;
+      } else {
+        result.toolCalls.push({
+          id: ev.item.call_id || ev.item.id,
+          type: "function",
+          function: { name: ev.item.name, arguments: ev.item.arguments || "{}" },
+        });
+      }
       result.finish = "tool_calls";
     } else if (ev.type === "response.completed" && ev.response?.usage) {
       result.usage.prompt_tokens = ev.response.usage.input_tokens;
       result.usage.completion_tokens = ev.response.usage.output_tokens;
     }
   }
+  for (const tc of result.toolCalls) {
+    if (!tc.function.arguments) tc.function.arguments = "{}";
+  }
+  if (result.toolCalls.length > 0) result.finish = "tool_calls";
   return { kind: "result", status: 200, result };
 }
 
@@ -1447,7 +1566,7 @@ const FLOW_DEFS = {
       const pollAuth = `Bearer ${crypto.randomBytes(32).toString("hex")}`; // hex(32) → 64 chars，APK-trouw
       const device = crypto.randomUUID();
       const r = await jsonApi("https://zcode.z.ai/api/v1/oauth/cli/init", {
-        method: "POST", headers: { "content-type": "application/json", accept: "application/json", authorization: pollAuth, "x-device-mid": device, "user-agent": "ZCode/3.17.2" },
+        method: "POST", headers: { "content-type": "application/json", accept: "application/json", authorization: pollAuth, "x-device-mid": device, "user-agent": `ZCode/${ZCODE_CLIENT_VERSION}` },
         body: JSON.stringify({ provider: site }), timeoutMs: 20_000,
       });
       const d = r.data?.data || r.data || {};
@@ -1456,7 +1575,7 @@ const FLOW_DEFS = {
         throw new Error(`zcode init failed (${r.status}): ${(r.text || "").slice(0, 160)}`);
       }
       // APK 会把 redirect(_uri) 重写回 zcode://oauth/callback 中转页
-      const back = `https://zcode.z.ai/app/oauth/login?redirect=${encodeURIComponent("zcode://oauth/callback")}&app_version=3.17.2`;
+      const back = `https://zcode.z.ai/app/oauth/login?redirect=${encodeURIComponent("zcode://oauth/callback")}&app_version=${ZCODE_CLIENT_VERSION}`;
       const u = new URL(authorizeUrl);
       u.searchParams.set(site === "bigmodel" ? "redirect" : "redirect_uri", back);
       const f = newFlow("zcode", "device-poll", {
@@ -1470,7 +1589,7 @@ const FLOW_DEFS = {
       if (now() - f.data.lastPoll < f.data.interval) return { status: "pending" };
       f.data.lastPoll = now();
       const r = await jsonApi(`https://zcode.z.ai/api/v1/oauth/cli/poll/${encodeURIComponent(f.data.upstreamId)}`, {
-        headers: { authorization: f.data.pollAuth, accept: "application/json", "x-device-mid": f.data.device, "user-agent": "ZCode/3.17.2" }, timeoutMs: 20_000,
+        headers: { authorization: f.data.pollAuth, accept: "application/json", "x-device-mid": f.data.device, "user-agent": `ZCode/${ZCODE_CLIENT_VERSION}` }, timeoutMs: 20_000,
       });
       const d = r.data?.data || r.data || {};
       const status = d.status || "";
@@ -1843,7 +1962,7 @@ async function zcodeMintKey(site, oauthToken) {
     auth = `Bearer ${at}`;
   }
   const root = site === "bigmodel" ? "https://bigmodel.cn" : "https://api.z.ai";
-  const headers = { authorization: auth, accept: "application/json", "content-type": "application/json", "user-agent": "zcode/3.17.2" };
+  const headers = { authorization: auth, accept: "application/json", "content-type": "application/json", "user-agent": `zcode/${ZCODE_CLIENT_VERSION}` };
   const orgs = await zcodeBizArray(`${root}/api/biz/v1/organization/`, headers);
   const orgId = orgs?.[0]?.id || orgs?.[0]?.organizationId || orgs?.[0]?.organization_id || "";
   if (!orgId) throw new Error("未找到 ZCode 组织");
@@ -1998,7 +2117,14 @@ function writeResult(res, result, model, wantStream) {
     res.end();
     return;
   }
-  sendJson(res, 200, openaiCompletion({ model, text: result.text, reasoning: result.reasoning, finish: result.finish, usage: result.usage }));
+  sendJson(res, 200, openaiCompletion({
+    model,
+    text: result.text,
+    reasoning: result.reasoning,
+    toolCalls: result.toolCalls,
+    finish: result.finish,
+    usage: result.usage,
+  }));
 }
 
 function writeError(res, status, message, type = "upstream_error") {

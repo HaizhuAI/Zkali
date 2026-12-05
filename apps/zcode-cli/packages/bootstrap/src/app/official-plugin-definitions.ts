@@ -438,10 +438,9 @@ export const OFFICIAL_PLUGIN_DEFINITIONS: readonly OfficialPluginDefinition[] = 
     version: "0.3.0",
   },
   {
-    // 定制发行版决策：zkali 面向安全作业的专用发行，团队/技能/命令/编排 Hook 与
-    // zkali-toolbox MCP（纯 Node 脚本，无 Helper 与系统依赖）必须开箱即用，
-    // 因此在本发行中标记 defaultEnabled。若该插件回流上游通用发行，需重新评估
-    // 「defaultEnabled 仅限内容型插件」约定。
+    // 定制发行版决策：zkali v2 面向网安团队作业的专用发行，12 人子智能体战队、技能、命令、编排 Hook、
+    // 「网安作战台」侧栏 UI 面板与 zkali-toolbox 10 项零依赖 MCP 武器开箱即用。
+    componentTypes: ["ui"],
     defaultEnabled: true,
     listing: {
       author: { name: "zkali-team" },
@@ -450,13 +449,14 @@ export const OFFICIAL_PLUGIN_DEFINITIONS: readonly OfficialPluginDefinition[] = 
       displayName_i18n: { "zh-CN": "zkali 网安团队" },
       description_i18n: {
         "zh-CN":
-          "网安团队智能体：逆向/渗透/CTF/红蓝队 9 个专项子智能体自动协同，含 zkali-toolbox 安全工具箱。",
+          "网安团队智能体 v2（适配 ZCode v4）：12 名专项子智能体协同、网安作战台侧栏面板与 10 项零依赖 MCP 安全武器。",
       },
       examplePrompts_i18n: {
         "zh-CN": [
-          "/recon 对 target.htb 做攻击面测绘",
-          "/ctf 解这道 pwn 题并写 writeup",
-          "/reverse 分析这个 APK 的协议加密",
+          "/recon 对 target.htb 做全量攻击面测绘",
+          "/secflow 启动多智能体并行安全评估流水线",
+          "/mobile 分析这个 APK 的加固壳、密钥与协议签名",
+          "/audit 对当前仓库做 Source→Sink 白盒漏洞审计",
         ],
       },
     },
@@ -472,10 +472,35 @@ export const OFFICIAL_PLUGIN_DEFINITIONS: readonly OfficialPluginDefinition[] = 
       "agents/zkali-red.md",
       "agents/zkali-blue.md",
       "agents/zkali-proxy.md",
+      "agents/zkali-mobile.md",
+      "agents/zkali-cloud.md",
+      "agents/zkali-report.md",
       "skills/zkali-kernel/SKILL.md",
+      "skills/zkali-recon/SKILL.md",
+      "skills/zkali-web/SKILL.md",
+      "skills/zkali-pwn/SKILL.md",
+      "skills/zkali-reverse/SKILL.md",
+      "skills/zkali-ctf/SKILL.md",
+      "skills/zkali-audit/SKILL.md",
+      "skills/zkali-red/SKILL.md",
+      "skills/zkali-blue/SKILL.md",
+      "skills/zkali-lab/SKILL.md",
       "skills/zkali-bootscope/SKILL.md",
+      "skills/zkali-mobile/SKILL.md",
+      "skills/zkali-cloud/SKILL.md",
+      "skills/zkali-workflows/SKILL.md",
       "commands/recon.md",
       "commands/bootscope.md",
+      "commands/reverse.md",
+      "commands/pwn.md",
+      "commands/ctf.md",
+      "commands/audit.md",
+      "commands/redops.md",
+      "commands/engagement.md",
+      "commands/mobile.md",
+      "commands/cloud.md",
+      "commands/secflow.md",
+      "commands/report.md",
       "hooks/hooks.json",
       "scripts/session-init.mjs",
       "scripts/cmd-journal.mjs",
@@ -483,6 +508,12 @@ export const OFFICIAL_PLUGIN_DEFINITIONS: readonly OfficialPluginDefinition[] = 
       "scripts/zkali-bootscope.mjs",
       "scripts/zkali-opencodezen-pool.mjs",
       "scripts/zkali-allin-gw.mjs",
+      "scripts/lib/path-probe.mjs",
+      "scripts/lib/crypto-payload.mjs",
+      "scripts/lib/http-net.mjs",
+      "scripts/lib/binary-secscan.mjs",
+      "scripts/lib/warroom.mjs",
+      "ui/warroom.html",
     ],
     rootCandidates: [
       "packages/zkali-plugin",
@@ -490,7 +521,7 @@ export const OFFICIAL_PLUGIN_DEFINITIONS: readonly OfficialPluginDefinition[] = 
       "../../zkali-plugin",
       "../../../zkali-plugin",
     ],
-    version: "1.0.0",
+    version: "2.0.0",
   },
   {
     // 设计工作流（HTML 设计稿、交互原型、HTML 演示稿）。纯内容型，默认关闭；用户可启用、可停用、不可卸载。

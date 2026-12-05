@@ -2533,6 +2533,11 @@ exceptions:
       - packages/ui/src/settings/allin-gw/**
       - apps/zcode-cli/packages/zkali-plugin/scripts/zkali-allin-gw.mjs
     reason: zkali 发行版 Allin 聚合网关（逆向自 All In APK 的 21+ 供应商聚合网关移植）：网关进程是唯一状态所有者（~/.zcode/zkali-allin.json），services 侧仅做幂等 Provider seed，desktop main 只做进程拉起与 admin IPC 代理，ui 为设置页投影；四者按各自宿主 legacy 模块兜底，随发行版登记例外而非新建 managed 模块。
+  - id: zkali-plugin-v2-arsenal-and-warroom
+    rule: unmanaged-new-file
+    paths:
+      - apps/zcode-cli/packages/zkali-plugin/**
+    reason: zkali v2 内置网安团队插件（10 项零依赖 MCP 安全武器分片 scripts/lib/*.mjs、MCP Apps 侧栏面板 ui/warroom.html、12 名子智能体与技能命令），仅由插件 stdio 宿主独立进程加载，不被其他产品模块直接 import，随 zkali 定制发行登记准入。
   - id: ui-more-locales-new-files
     rule: unmanaged-new-file
     paths:

@@ -1,17 +1,41 @@
 {
   "name": "zkali",
-  "version": "1.0.0",
-  "description": "网安团队智能体：AI 逆向 / AI 编程 / CTF 解题 / 授权红蓝对抗渗透。内置 9 个专项子智能体（含代理通道）、11 个领域技能、8 个斜杠命令、SessionStart 自动编排与 zkali-toolbox MCP（工具探测/受控执行/SpringBoot端点探测/CTF密码学/作战日志）。",
+  "version": "2.0.0",
+  "description": "面向网络安全团队的 AI 智能体套件（适配 ZCode v4）：内置 12 个专项子智能体（侦察/Web/Pwn/逆向/移动/云原生/CTF/代码审计/红队/蓝队/隧道/报告）、14 个领域技能（含动态工作流编排）、12 个战术斜杠命令、「网安作战台」侧栏 UI 插件与 10 项零依赖 MCP 安全武器。",
+  "description_i18n": {
+    "en": "AI cybersecurity team suite built on ZCode v4: 12 specialist subagents, 14 security skills, 12 slash commands, interactive War Room UI panel, and 10 zero-dependency MCP security tools.",
+    "zh-CN": "面向网络安全团队的 AI 智能体套件（适配 ZCode v4）：内置 12 个专项子智能体、14 个领域技能、12 个斜杠命令、「网安作战台」侧栏 UI 面板与 10 项零依赖 MCP 安全武器。"
+  },
   "author": { "name": "zkali-team" },
-  "license": "MIT",
-  "keywords": ["security", "reverse-engineering", "ctf", "pentest", "red-team", "blue-team", "pwn"],
+  "license": "Apache-2.0",
+  "keywords": ["security", "reverse-engineering", "ctf", "pentest", "red-team", "blue-team", "pwn", "mobile-security", "cloud-security"],
   "skills": "./skills",
   "commands": "./commands",
   "agents": "./agents",
   "mcpServers": {
     "zkali-toolbox": {
+      "type": "stdio",
       "command": "node",
-      "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/zkali-toolbox.mjs"]
+      "args": ["${ZCODE_PLUGIN_ROOT}/scripts/zkali-toolbox.mjs"],
+      "cwd": "${ZCODE_PROJECT_DIR}",
+      "env": {
+        "ZKALI_ENGAGEMENT_DIR": "${ZCODE_PROJECT_DIR}"
+      }
     }
+  },
+  "ui": {
+    "surfaces": [
+      {
+        "id": "warroom",
+        "title": {
+          "zh-CN": "网安作战台",
+          "en-US": "War Room"
+        },
+        "icon": "shield",
+        "server": "zkali-toolbox",
+        "resourceUri": "ui://zkali/warroom.html",
+        "availability": "session"
+      }
+    ]
   }
 }

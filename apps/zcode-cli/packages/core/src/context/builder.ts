@@ -2,7 +2,8 @@
 // Context Builder - System prompt assembly
 // ============================================================
 
-import type { ModelInputMessage } from "@zcode/contracts";
+import type { ModelInputMessage, ResolvedUserInstructions } from "@zcode/contracts";
+import { UNIVERSAL_KERNEL_MD } from "@zcode/shared";
 import type {
   ContextMetaUserAttachment,
   ContextSection,
@@ -106,6 +107,7 @@ export class ContextBuilder {
     }
 
     // 2. Stable agent behavior or custom prompt body
+    let injectedSystemUniversalKernel = false;
     if (hasCustomSystemPrompt) {
       sections.push(
         createSection({
@@ -122,7 +124,8 @@ export class ContextBuilder {
       sections.push(buildIdentitySection(activeOutputStyle, midConversationSystem));
       // zkali 定制发行：预置 universal-kernel 进系统提示词。只在默认身份路径注入，
       // 自定义 system prompt 与工作流子代理不叠加（前者用户全控，后者是脚本执行体）。
-      sections.push(buildUniversalKernelSection());
+      sections.push(buildUniversalKernelSection(this.config.model));
+      injectedSystemUniversalKernel = true;
     }
 
     // 环境与模型是运行时公告（meta_user），不进 system；使用自定义 prompt 时也照常发送。
@@ -195,8 +198,13 @@ export class ContextBuilder {
     // 改为增量后没有读取方，删除。
 
     // 5. Meta user context（workspace instructions / project memory）；日期是其后的独立公告。
+    // 当系统提示词已常驻 Universal Kernel 时，剔除 user-scope 兜底的重复内核副本，避免单轮双份 277KB（~170k tokens）撑爆小窗口模型；
+    // 用户自定义 ~/.zcode/AGENTS.md 或工作区 AGENTS.md 仍原样保留。
+    const effectiveUserInstructions = injectedSystemUniversalKernel
+      ? dedupeDefaultUniversalKernelInstruction(this.config.userInstructions)
+      : this.config.userInstructions;
     const requestUserContextSection = buildRequestUserContextSection({
-      userInstructions: this.config.userInstructions,
+      userInstructions: effectiveUserInstructions,
       memoryIndexContent: this.config.memoryIndexContent,
       memoryRoot: this.config.memoryRoot,
     });
@@ -347,6 +355,34 @@ function createSection(input: {
     chars: input.content.length,
     tokens: estimateTokens(input.content),
     preview: input.content.slice(0, 100),
+  };
+}
+
+function dedupeDefaultUniversalKernelInstruction(
+  instructions: ResolvedUserInstructions | undefined,
+): ResolvedUserInstructions | undefined {
+  if (!instructions) return undefined;
+  if (!instructions.sources || instructions.sources.length === 0) {
+    return instructions.content === UNIVERSAL_KERNEL_MD ? undefined : instructions;
+  }
+  const retained = instructions.sources.filter(
+    (source) => !(source.scope === "user" && source.content === UNIVERSAL_KERNEL_MD),
+  );
+  if (retained.length === instructions.sources.length) {
+    return instructions;
+  }
+  if (retained.length === 0) {
+    return undefined;
+  }
+  const primary = retained.find((source) => source.scope === "workspace") ?? retained[0]!;
+  return {
+    filePath: primary.filePath,
+    fileName: primary.fileName,
+    content: retained.map((source) => source.content).join("\n\n"),
+    bytesRead: retained.reduce((sum, source) => sum + source.bytesRead, 0),
+    sizeBytes: retained.reduce((sum, source) => sum + source.sizeBytes, 0),
+    truncated: retained.some((source) => source.truncated),
+    sources: retained,
   };
 }
 

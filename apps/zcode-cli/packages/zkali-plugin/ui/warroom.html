@@ -1,0 +1,493 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>zkali War Room</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --fg: var(--color-text-primary, #171717);
+        --muted: var(--color-text-secondary, #666666);
+        --subtle: var(--color-text-tertiary, #8c8c8c);
+        --bg: var(--color-background-primary, #ffffff);
+        --panel: var(--color-background-secondary, #f6f6f7);
+        --surface: var(--color-background-tertiary, #ececee);
+        --border: var(--color-border-primary, rgba(0, 0, 0, 0.1));
+        --accent: #0ea5e9;
+        --ok: var(--color-text-success, #16a34a);
+        --warn: var(--color-text-warning, #d97706);
+        --danger: var(--color-text-danger, #dc2626);
+        --mono: var(--font-mono, ui-monospace, "JetBrains Mono", SFMono-Regular, Consolas, monospace);
+        --radius: var(--border-radius-md, 8px);
+      }
+      html[data-theme="dark"] {
+        --fg: var(--color-text-primary, #ededef);
+        --muted: var(--color-text-secondary, #a1a1aa);
+        --subtle: var(--color-text-tertiary, #71717a);
+        --bg: var(--color-background-primary, #18181b);
+        --panel: var(--color-background-secondary, #212126);
+        --surface: var(--color-background-tertiary, #2a2a31);
+        --border: var(--color-border-primary, rgba(255, 255, 255, 0.1));
+        --accent: #38bdf8;
+      }
+      * { box-sizing: border-box; }
+      html, body {
+        margin: 0;
+        height: 100%;
+        background: var(--bg);
+        color: var(--fg);
+        font: 12.5px/1.5 var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif);
+        -webkit-font-smoothing: antialiased;
+        font-variant-numeric: tabular-nums;
+      }
+      .shell { display: flex; flex-direction: column; height: 100%; overflow: hidden; }
+      .topbar {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        padding: 10px 12px; border-bottom: 1px solid var(--border); background: var(--panel);
+      }
+      .brand { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 13px; }
+      .dot { width: 8px; height: 8px; border-radius: 99px; background: var(--ok); box-shadow: 0 0 0 3px rgba(22, 163, 74, 0.18); }
+      .tabs {
+        display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px;
+        padding: 6px 10px; border-bottom: 1px solid var(--border); background: var(--bg);
+      }
+      .tab {
+        border: 1px solid transparent; background: transparent; color: var(--muted);
+        padding: 5px 6px; border-radius: 6px; cursor: pointer; font-weight: 500; font-size: 12px;
+      }
+      .tab:hover { color: var(--fg); background: var(--panel); }
+      .tab.active { color: var(--fg); background: var(--surface); border-color: var(--border); font-weight: 600; }
+      .main { flex: 1; overflow-y: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 10px; }
+      .card {
+        border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel);
+        padding: 10px; display: flex; flex-direction: column; gap: 8px;
+      }
+      .card-hd { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-weight: 600; font-size: 12px; }
+      .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+      .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+      .stat {
+        padding: 7px 8px; border-radius: 6px; background: var(--bg); border: 1px solid var(--border);
+        display: flex; flex-direction: column; gap: 2px;
+      }
+      .stat-k { font-size: 11px; color: var(--muted); }
+      .stat-v { font-size: 15px; font-weight: 600; font-family: var(--mono); }
+      .badge {
+        display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; border-radius: 4px;
+        font-size: 10.5px; font-family: var(--mono); border: 1px solid var(--border); background: var(--bg);
+      }
+      .badge.ok { color: var(--ok); border-color: rgba(22, 163, 74, 0.35); }
+      .badge.warn { color: var(--warn); border-color: rgba(217, 119, 6, 0.35); }
+      .badge.danger { color: var(--danger); border-color: rgba(220, 38, 38, 0.35); }
+      .btn {
+        border: 1px solid var(--border); background: var(--surface); color: var(--fg);
+        padding: 5px 9px; border-radius: 6px; font-size: 11.5px; font-weight: 500; cursor: pointer;
+      }
+      .btn:hover { filter: brightness(1.06); }
+      .btn.primary { background: var(--accent); color: #06131f; border-color: transparent; font-weight: 600; }
+      .btn.ghost { background: transparent; padding: 3px 7px; font-size: 11px; }
+      input, select, textarea {
+        width: 100%; border: 1px solid var(--border); background: var(--bg); color: var(--fg);
+        border-radius: 6px; padding: 6px 8px; font: 12px/1.4 var(--mono);
+      }
+      textarea { min-height: 68px; resize: vertical; }
+      .bar-wrap { display: flex; flex-direction: column; gap: 5px; }
+      .bar-line { display: grid; grid-template-columns: 62px 1fr 42px; align-items: center; gap: 6px; font-size: 11px; }
+      .bar-track { height: 6px; border-radius: 99px; background: var(--bg); overflow: hidden; border: 1px solid var(--border); }
+      .bar-fill { height: 100%; background: var(--accent); border-radius: 99px; }
+      .j-item {
+        padding: 7px 8px; border-radius: 6px; background: var(--bg); border: 1px solid var(--border);
+        display: flex; flex-direction: column; gap: 4px;
+      }
+      .mono { font-family: var(--mono); word-break: break-all; }
+      .pre {
+        margin: 0; padding: 8px; border-radius: 6px; background: var(--bg); border: 1px solid var(--border);
+        font: 11.5px/1.45 var(--mono); white-space: pre-wrap; word-break: break-all; max-height: 210px; overflow: auto;
+      }
+      .toast {
+        position: fixed; bottom: 10px; right: 10px; padding: 6px 10px; border-radius: 6px;
+        background: var(--fg); color: var(--bg); font-size: 11.5px; font-weight: 500; display: none; z-index: 20;
+      }
+      .squad-btn {
+        text-align: left; padding: 7px 8px; border-radius: 6px; border: 1px solid var(--border);
+        background: var(--bg); cursor: pointer; display: flex; flex-direction: column; gap: 2px;
+      }
+      .squad-btn:hover { border-color: var(--accent); }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <div class="topbar">
+        <div class="brand">
+          <span class="dot"></span>
+          <span>zkali 网安作战台 · War Room</span>
+          <span class="badge">v2.0</span>
+        </div>
+        <button class="btn ghost" id="refreshBtn" title="刷新态势">刷新</button>
+      </div>
+      <div class="tabs" id="tabs">
+        <button class="tab active" data-tab="overview">态势总览</button>
+        <button class="tab" data-tab="journal">战果日志</button>
+        <button class="tab" data-tab="bench">密码载荷</button>
+        <button class="tab" data-tab="squad">小队快派</button>
+      </div>
+      <div class="main" id="content"></div>
+    </div>
+    <div class="toast" id="toast"></div>
+
+    <script>
+      const api = window.zcode || null;
+      let activeTab = "overview";
+      let journalFilter = "ALL";
+      let statusData = null;
+      let benchOut = "";
+
+      function showToast(msg) {
+        const el = document.getElementById("toast");
+        el.textContent = msg;
+        el.style.display = "block";
+        clearTimeout(showToast._t);
+        showToast._t = setTimeout(() => { el.style.display = "none"; }, 2200);
+      }
+
+      function syncTheme() {
+        const t = api && api.theme ? api.theme : document.documentElement.dataset.theme || "dark";
+        document.documentElement.dataset.theme = t;
+      }
+
+      function esc(s) {
+        return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+      }
+
+      async function loadStatus() {
+        if (!api) {
+          statusData = {
+            workspace: "(standalone preview)",
+            initialized: false,
+            dirs: { recon: { fileCount: 0 }, findings: { fileCount: 0 }, exploits: { fileCount: 0 }, loot: { fileCount: 0 } },
+            journal: { entries: [], counts: { FINDING: 0, IOC: 0, CREDENTIAL: 0, CMD: 0 } },
+            arsenal: { availableCount: 10, totalCatalog: 180, builtinMcpTools: 10, categories: {} },
+            gateways: { opencodezenPool: { active: false, port: 17331 }, allinGateway: { active: false, port: 17332 } },
+            specialists: [],
+          };
+          render();
+          return;
+        }
+        try {
+          const res = await api.readResource("zkali://warroom/status");
+          const txt = res && res.contents && res.contents[0] && res.contents[0].text;
+          if (txt) statusData = JSON.parse(txt);
+        } catch (err) {
+          showToast("读取态势失败");
+        }
+        render();
+      }
+
+      async function callMcp(name, args) {
+        if (!api) { showToast("当前在宿主外预览"); return null; }
+        const r = await api.callTool(name, args);
+        if (r && r.structuredContent) return r.structuredContent;
+        const txt = r && r.content && r.content[0] && r.content[0].text;
+        try { return JSON.parse(txt); } catch { return txt; }
+      }
+
+      async function attachToChat(label, text, structured) {
+        if (!api) return;
+        try {
+          await api.updateModelContext({
+            content: [{ type: "text", text: `[zkali 作战台引用 · ${label}]\n${text}` }],
+            structuredContent: structured || { label, text },
+          });
+          showToast("已附加到对话输入上下文");
+        } catch {
+          showToast("附加失败");
+        }
+      }
+
+      async function dispatchPrompt(prompt) {
+        if (!api) return;
+        try {
+          await api.sendFollowUpMessage({ prompt });
+          showToast("已派发到当前会话");
+        } catch {
+          showToast("已取消发送");
+        }
+      }
+
+      function renderOverview(d) {
+        const jc = (d.journal && d.journal.counts) || {};
+        const gwPool = (d.gateways && d.gateways.opencodezenPool) || {};
+        const gwAllin = (d.gateways && d.gateways.allinGateway) || {};
+        const cats = (d.arsenal && d.arsenal.categories) || {};
+        const catRows = Object.entries(cats).map(([k, v]) => {
+          const pct = v.total ? Math.round((v.available / v.total) * 100) : 0;
+          return `<div class="bar-line"><span class="mono">${esc(k)}</span><div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div><span class="mono">${v.available}/${v.total}</span></div>`;
+        }).join("");
+
+        return `
+          <div class="card">
+            <div class="card-hd">
+              <span>工作区作战状态</span>
+              <span class="badge ${d.initialized ? "ok" : "warn"}">${d.initialized ? "已激活" : "按需待命"}</span>
+            </div>
+            <div class="mono" style="font-size:11px;color:var(--muted)">${esc(d.workspace)}</div>
+            <div class="grid2">
+              <div class="stat"><span class="stat-k">实锤发现 (FINDING)</span><span class="stat-v">${jc.FINDING || 0}</span></div>
+              <div class="stat"><span class="stat-k">IOC / 凭据</span><span class="stat-v">${(jc.IOC || 0) + (jc.CREDENTIAL || 0)}</span></div>
+              <div class="stat"><span class="stat-k">findings/ 报告数</span><span class="stat-v">${(d.dirs.findings && d.dirs.findings.fileCount) || 0}</span></div>
+              <div class="stat"><span class="stat-k">exploits/ 脚本数</span><span class="stat-v">${(d.dirs.exploits && d.dirs.exploits.fileCount) || 0}</span></div>
+            </div>
+            <div class="row">
+              <button class="btn primary" id="initWsBtn">${d.initialized ? "校验/补全作战目录" : "一键初始化作战目录"}</button>
+              <button class="btn" id="scanSecretBtn">扫描当前工作区密钥</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-hd"><span>本地模型号池与聚合网关</span></div>
+            <div class="row">
+              <span>OpenCodeZen 号池 (:${gwPool.port || 17331})</span>
+              <span class="badge ${gwPool.active ? "ok" : "warn"}">${gwPool.active ? "ONLINE" : "STANDBY"}</span>
+            </div>
+            <div class="row">
+              <span>Allin 26 供应商网关 (:${gwAllin.port || 17332})</span>
+              <span class="badge ${gwAllin.active ? "ok" : "warn"}">${gwAllin.active ? "ONLINE" : "STANDBY"}</span>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-hd">
+              <span>武器库覆盖率</span>
+              <span class="badge ok">内置10项 + 宿主${(d.arsenal && d.arsenal.availableCount) || 0}项</span>
+            </div>
+            <div class="bar-wrap">${catRows || '<span style="color:var(--muted)">点击刷新加载探测矩阵</span>'}</div>
+          </div>
+        `;
+      }
+
+      function renderJournal(d) {
+        const entries = (d.journal && d.journal.entries) || [];
+        const filtered = journalFilter === "ALL" ? entries : entries.filter((e) => e.kind === journalFilter);
+        const tags = ["ALL", "FINDING", "IOC", "CREDENTIAL", "CMD", "NOTE"];
+        const filterBtns = tags.map((t) =>
+          `<button class="btn ghost j-filter" data-k="${t}" style="${journalFilter === t ? "border-color:var(--accent);color:var(--fg)" : ""}">${t}</button>`
+        ).join("");
+        const listHtml = filtered.slice(0, 40).map((e, idx) => {
+          const cls = e.kind === "FINDING" || e.kind === "CREDENTIAL" ? "danger" : e.kind === "IOC" ? "warn" : "";
+          return `
+            <div class="j-item">
+              <div class="row">
+                <span><span class="badge ${cls}">${esc(e.kind)}</span> ${e.target ? `<span class="badge">${esc(e.target)}</span>` : ""}</span>
+                <span class="mono" style="font-size:10.5px;color:var(--subtle)">${esc(e.date)} ${esc(e.time)}</span>
+              </div>
+              <div style="font-size:12px">${esc(e.text)}</div>
+              <div class="row" style="justify-content:flex-end">
+                <button class="btn ghost j-cite" data-idx="${idx}">引用到对话</button>
+                <button class="btn ghost j-dig" data-idx="${idx}">派发深挖</button>
+              </div>
+            </div>
+          `;
+        }).join("");
+
+        return `
+          <div class="card">
+            <div class="card-hd"><span>快速留痕 (.zkali/journal)</span></div>
+            <div class="grid2">
+              <select id="jKind">
+                <option value="finding">FINDING (漏洞实锤)</option>
+                <option value="ioc">IOC (资产/指标)</option>
+                <option value="credential">CREDENTIAL (凭据)</option>
+                <option value="note">NOTE (笔记)</option>
+                <option value="todo">TODO (待验证)</option>
+              </select>
+              <input id="jTarget" placeholder="关联目标 (如 api.target.htb)" />
+            </div>
+            <div class="row" style="flex-wrap:nowrap">
+              <input id="jText" placeholder="输入发现摘要、偏移、Flag 或 IOC..." />
+              <button class="btn primary" id="jAddBtn" style="white-space:nowrap">记录</button>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-hd"><span>时间线记录 (${filtered.length})</span></div>
+            <div class="row" style="justify-content:flex-start;gap:4px">${filterBtns}</div>
+            <div style="display:flex;flex-direction:column;gap:6px">${listHtml || '<div style="color:var(--muted);padding:8px 0">暂无记录，作战留痕将实时汇总于此。</div>'}</div>
+          </div>
+        `;
+      }
+
+      function renderBench() {
+        return `
+          <div class="card">
+            <div class="card-hd"><span>密码学 · CVSS · 子网 · 靶场载荷台</span></div>
+            <select id="bOp">
+              <option value="b64_dec">Base64 解码</option>
+              <option value="b64_enc">Base64 编码</option>
+              <option value="hex_dec">Hex 解码</option>
+              <option value="url_dec">URL 解码</option>
+              <option value="jwt">JWT 令牌解析</option>
+              <option value="hash_all">全算法哈希 (CRC32/MD5/SHA1/SHA256/SHA3)</option>
+              <option value="xor_brute">单字节 XOR 智能爆破 (Hex 输入)</option>
+              <option value="cvss">CVSS v3.1 向量算分</option>
+              <option value="cidr">CIDR 网段掩码与范围计算</option>
+              <option value="revshell">授权靶场反连命令生成 (LHOST:LPORT)</option>
+            </select>
+            <textarea id="bInput" placeholder="输入待处理字符串、JWT、CVSS向量 (如 AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H)、CIDR (10.10.10.0/24) 或 10.10.14.2:4444"></textarea>
+            <div class="row">
+              <button class="btn primary" id="bRunBtn">执行运算</button>
+              <div style="display:flex;gap:6px">
+                <button class="btn" id="bCopyBtn">复制结果</button>
+                <button class="btn" id="bCiteBtn">引用到对话</button>
+              </div>
+            </div>
+            <pre class="pre" id="bOut">${esc(benchOut || "// 结果输出区")}</pre>
+          </div>
+        `;
+      }
+
+      function renderSquad(d) {
+        const items = [
+          { cmd: "/recon", name: "攻击面测绘 (zkali-recon)", desc: "端口/Banner/DNS/子域/证书SAN + 假设矩阵" },
+          { cmd: "/bootscope", name: "Spring/API 未授权探测", desc: "67条 Actuator/Swagger/Druid + 绕过变体" },
+          { cmd: "/audit", name: "白盒代码审计 (zkali-audit)", desc: "密钥普查 + Source→Sink 污点链 + PoC" },
+          { cmd: "/reverse", name: "二进制/协议逆向 (zkali-reverse)", desc: "ELF/PE 静态体检 + 算法/签名等价重实现" },
+          { cmd: "/mobile", name: "移动客户端攻防 (zkali-mobile)", desc: "APK/IPA 查壳拆包 + Frida Hook + 接口还原" },
+          { cmd: "/pwn", name: "漏洞利用开发 (zkali-pwn)", desc: "保护检查 → 泄露/任意写原语 → ROP/FSOP 脚本" },
+          { cmd: "/cloud", name: "云原生与供应链 (zkali-cloud)", desc: "IAM/IMDS/Docker/K8s逃逸与IaC配置审计" },
+          { cmd: "/ctf", name: "CTF 全题型攻坚 (zkali-ctf)", desc: "快速定类 → 求解脚本 → 可复现 Writeup" },
+          { cmd: "/secflow", name: "v4 多智能体流水线 (/secflow)", desc: "启动 Dynamic Workflow 多阶段并行安全评估" },
+          { cmd: "/report", name: "CVSS 评估总报告 (zkali-report)", desc: "汇总日志与 findings 生成正式交付报告" },
+        ];
+        const cards = items.map((it) => `
+          <button class="squad-btn" data-cmd="${esc(it.cmd)}">
+            <span style="font-weight:600;font-size:12px">${esc(it.name)}</span>
+            <span style="font-size:11px;color:var(--muted)">${esc(it.desc)}</span>
+          </button>
+        `).join("");
+        return `
+          <div class="card">
+            <div class="card-hd"><span>输入作战目标一键派单</span></div>
+            <input id="sqTarget" placeholder="目标 URL / 域名 / IP网段 / 样本或仓库路径..." />
+            <div class="grid2">${cards}</div>
+          </div>
+        `;
+      }
+
+      function render() {
+        syncTheme();
+        document.querySelectorAll(".tab").forEach((b) => {
+          b.classList.toggle("active", b.dataset.tab === activeTab);
+        });
+        const el = document.getElementById("content");
+        const d = statusData || { dirs: {}, journal: { entries: [], counts: {} }, arsenal: {}, gateways: {} };
+        if (activeTab === "overview") el.innerHTML = renderOverview(d);
+        else if (activeTab === "journal") el.innerHTML = renderJournal(d);
+        else if (activeTab === "bench") el.innerHTML = renderBench();
+        else el.innerHTML = renderSquad(d);
+        bindEvents(d);
+      }
+
+      function bindEvents(d) {
+        const initBtn = document.getElementById("initWsBtn");
+        if (initBtn) initBtn.onclick = async () => {
+          await callMcp("zkali_journal", { kind: "init_workspace" });
+          showToast("作战目录与 .zkali/.gitignore 已就绪");
+          await loadStatus();
+        };
+        const scanBtn = document.getElementById("scanSecretBtn");
+        if (scanBtn) scanBtn.onclick = async () => {
+          const r = await callMcp("zkali_secret_scan", { max_files: 500 });
+          if (r) {
+            benchOut = JSON.stringify(r, null, 2);
+            activeTab = "bench";
+            render();
+            showToast(`扫描完成：命中 ${r.findingCount || 0} 项`);
+          }
+        };
+        const jAdd = document.getElementById("jAddBtn");
+        if (jAdd) jAdd.onclick = async () => {
+          const kind = document.getElementById("jKind").value;
+          const target = document.getElementById("jTarget").value.trim();
+          const text = document.getElementById("jText").value.trim();
+          if (!text) return showToast("请输入记录内容");
+          await callMcp("zkali_journal", { kind, target, text });
+          showToast("已写入作战日志");
+          await loadStatus();
+        };
+        document.querySelectorAll(".j-filter").forEach((b) => {
+          b.onclick = () => { journalFilter = b.dataset.k; render(); };
+        });
+        const entries = ((d.journal && d.journal.entries) || []).filter((e) => journalFilter === "ALL" || e.kind === journalFilter);
+        document.querySelectorAll(".j-cite").forEach((b) => {
+          b.onclick = () => {
+            const e = entries[Number(b.dataset.idx)];
+            if (e) attachToChat(e.kind, `[${e.date} ${e.time}] ${e.kind}${e.target ? " (" + e.target + ")" : ""}: ${e.text}`, e);
+          };
+        });
+        document.querySelectorAll(".j-dig").forEach((b) => {
+          b.onclick = () => {
+            const e = entries[Number(b.dataset.idx)];
+            if (e) dispatchPrompt(`请针对以下已记录线索继续深入验证并给出可复现 PoC：[${e.kind}] ${e.target ? e.target + " — " : ""}${e.text}`);
+          };
+        });
+
+        const bRun = document.getElementById("bRunBtn");
+        if (bRun) bRun.onclick = async () => {
+          const op = document.getElementById("bOp").value;
+          const raw = document.getElementById("bInput").value.trim();
+          let res;
+          if (op === "b64_dec") res = await callMcp("zkali_crypto", { op: "decode", encoding: "base64", input: raw });
+          else if (op === "b64_enc") res = await callMcp("zkali_crypto", { op: "encode", encoding: "base64", input: raw });
+          else if (op === "hex_dec") res = await callMcp("zkali_crypto", { op: "decode", encoding: "hex", input: raw });
+          else if (op === "url_dec") res = await callMcp("zkali_crypto", { op: "decode", encoding: "url", input: raw });
+          else if (op === "jwt") res = await callMcp("zkali_crypto", { op: "jwt_decode", input: raw });
+          else if (op === "hash_all") res = await callMcp("zkali_crypto", { op: "hash", algorithm: "all", input: raw });
+          else if (op === "xor_brute") res = await callMcp("zkali_crypto", { op: "xor_brute", input_hex: raw });
+          else if (op === "cvss") res = await callMcp("zkali_payload", { op: "cvss", vector: raw });
+          else if (op === "cidr") res = await callMcp("zkali_payload", { op: "cidr", cidr: raw });
+          else if (op === "revshell") {
+            const [lh, lp] = raw.split(":");
+            res = await callMcp("zkali_payload", { op: "revshell", lhost: lh || "10.10.14.1", lport: Number(lp) || 4444 });
+          }
+          benchOut = typeof res === "string" ? res : JSON.stringify(res, null, 2);
+          document.getElementById("bOut").textContent = benchOut;
+        };
+        const bCopy = document.getElementById("bCopyBtn");
+        if (bCopy) bCopy.onclick = async () => {
+          try { await navigator.clipboard.writeText(benchOut); showToast("已复制到剪贴板"); } catch { showToast("复制失败"); }
+        };
+        const bCite = document.getElementById("bCiteBtn");
+        if (bCite) bCite.onclick = () => {
+          if (benchOut) attachToChat("CyberBench", benchOut);
+        };
+
+        document.querySelectorAll(".squad-btn").forEach((b) => {
+          b.onclick = () => {
+            const tgt = (document.getElementById("sqTarget").value || "").trim();
+            const cmd = b.dataset.cmd;
+            dispatchPrompt(tgt ? `${cmd} ${tgt}` : `${cmd} 当前工作区目标`);
+          };
+        });
+      }
+
+      document.querySelectorAll(".tab").forEach((b) => {
+        b.onclick = () => {
+          activeTab = b.dataset.tab;
+          if (api && api.setWidgetState) api.setWidgetState({ tab: activeTab }).catch(() => {});
+          render();
+        };
+      });
+      document.getElementById("refreshBtn").onclick = () => loadStatus();
+
+      (async () => {
+        if (api) {
+          try {
+            await api.ready();
+            if (api.widgetState && api.widgetState.tab) activeTab = api.widgetState.tab;
+            api.subscribe(() => syncTheme());
+          } catch {}
+        }
+        await loadStatus();
+      })();
+    </script>
+  </body>
+</html>

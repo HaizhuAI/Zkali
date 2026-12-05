@@ -1022,7 +1022,7 @@ describe("Node file and context adapters", () => {
 
         await rm(agentsPath, { force: true });
         const missing = await resolveSources();
-        expect(missing.userInstructions).toBeUndefined();
+        expect(missing.userInstructions?.content).toBe(UNIVERSAL_KERNEL_MD);
         expect(missing.diagnostics).toEqual([]);
       } finally {
         await chmod(agentsPath, 0o644).catch(() => undefined);

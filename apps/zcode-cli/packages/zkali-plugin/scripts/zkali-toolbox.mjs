@@ -1,104 +1,58 @@
 #!/usr/bin/env node
 /**
- * zkali-toolbox — MCP stdio server for security work.
- * Pure Node.js, zero dependencies. Speaks MCP (JSON-RPC 2.0, newline-delimited
- * stdio transport). Diagnostics go to stderr only; stdout is protocol-only.
+ * zkali-toolbox v2.0.0 — Zero-dependency MCP Server + ZCode v4 War Room UI Plugin Host.
+ * Speaks MCP JSON-RPC 2.0 over newline-delimited stdio.
  *
- * Tools:
- *   zkali.detect  — probe PATH for 60+ security tools, return availability matrix
- *   zkali.run     — execute an allowlisted security binary (arg array, no shell)
- *   zkali.crypto  — CTF crypto/encoding workbench implemented in pure JS
- *   zkali.journal — append timestamped notes/findings to the engagement journal
+ * 10 Security Tools:
+ *   1. zkali_detect         — Sub-3ms pure-Node PATH scanner across 8 categories (180+ tools)
+ *   2. zkali_run            — Allowlisted binary execution (argv array, no shell injection)
+ *   3. zkali_http           — Tactical HTTP/API repeater, redirect hops, TLS SAN & CORS/header audit
+ *   4. zkali_recon_net      — Pure-Node concurrent TCP port/banner scanner & DNS/subdomain enumerator
+ *   5. zkali_bootscope      — Spring Boot Actuator/Swagger/Druid 67-path scanner + baseline calibration
+ *   6. zkali_binary_inspect — Pure-Node ELF/PE/Mach-O/APK/IPA/ZIP mitigation, entropy & string triage
+ *   7. zkali_secret_scan    — Fast AKSK/token/private-key & SAST dangerous-sink scanner
+ *   8. zkali_crypto         — CTF & Reverse crypto workbench (encode/decode/hash/hmac/aes/rc4/xor/jwt)
+ *   9. zkali_payload        — Lab revshell, web vectors, CIDR, CVSS v3.1 & YARA/Sigma/Suricata rules
+ *  10. zkali_journal        — Engagement journal (append/list/init_workspace) with .gitignore guard
+ *
+ * MCP Apps Resources:
+ *   - ui://zkali/warroom.html  (text/html;profile=mcp-app)
+ *   - zkali://warroom/status   (application/json)
  */
-import { spawn, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { platform } from "node:os";
-import { join, resolve, dirname } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const SERVER = { name: "zkali-toolbox", version: "1.0.0" };
+import { ALLOWLIST, TOOL_CATALOG, whichAllFast, whichFast } from "./lib/path-probe.mjs";
+import { cryptoOp, payloadOp } from "./lib/crypto-payload.mjs";
+import { httpProbe, PORT_PRESETS, reconNet } from "./lib/http-net.mjs";
+import { binaryInspect, secretScan } from "./lib/binary-secscan.mjs";
+import {
+  appendJournalEntry,
+  buildWarRoomStatus,
+  ensureZkaliDir,
+  initEngagementWorkspace,
+  readJournalEntries,
+  resolveWorkspaceRoot,
+} from "./lib/warroom.mjs";
+
+const SERVER = { name: "zkali-toolbox", version: "2.0.0" };
 const isWin = platform() === "win32";
-
-/* ---------------- security binary allowlist ---------------- */
-
-const ALLOWLIST = new Set([
-  // recon / osint
-  "nmap", "masscan", "naabu", "subfinder", "amass", "dnsx", "httpx", "katana",
-  "gau", "waybackurls", "theHarvester", "whois", "dig", "nslookup", "host",
-  "shodan", "asnmap", "mapcidr", "tlsx", "uncover",
-  // web / fuzzing
-  "ffuf", "gobuster", "dirsearch", "feroxbuster", "wfuzz", "nuclei", "nikto",
-  "wpscan", "sqlmap", "dalfox", "arjun", "paramspider", "hydra", "medusa",
-  // network / smb / ad
-  "enum4linux", "enum4linux-ng", "smbclient", "smbmap", "rpcclient", "ldapsearch",
-  "nxc", "netexec", "crackmapexec", "certipy", "certipy-ad", "bloodhound-python",
-  "impacket-secretsdump", "impacket-psexec", "impacket-wmiexec", "impacket-smbexec",
-  "impacket-getTGT", "impacket-getST", "impacket-GetUserSPNs", "evil-winrm",
-  "kerbrute", "responder", "mitm6", "chisel", "ligolo-ng", "socat", "nc", "ncat",
-  // binary analysis / reversing
-  "file", "strings", "nm", "objdump", "readelf", "elfdump", "xxd", "hexdump",
-  "rabin2", "r2", "radare2", "rizin", "rz-bin", "rz-asm", "rasm2", "ragg2",
-  "cutter", "ghidra", "analyzeHeadless", "ida", "ida64", "idat64", "x64dbg",
-  "gdb", "gdbserver", "lldb", "windbg", "cdb", "checksec", "pwn", "ropgadget",
-  "ROPgadget", "ropper", "one_gadget", "seccomp-tools", "patchelf", "upx",
-  "binwalk", "foremost", "bulk_extractor", "exiftool", "pngcheck", "zsteg",
-  "steghide", "outguess", "openocd",
-  // mobile / jvm
-  "apktool", "jadx", "jadx-gui", "dex2jar", "d2j-dex2jar", "baksmali", "smali",
-  "aapt", "aapt2", "adb", "fastboot", "frida", "frida-ps", "frida-trace",
-  "frida-discover", "objection", "keytool", "jarsigner", "javap", "jd-cli",
-  "procyon", "cfr", "ILSpyCmd", "dnspy", "de4dot",
-  // runtime / memory / forensic
-  "vol", "vol3", "volatility", "volatility3", "yara", "yara64", "capa",
-  "floss", "pe-sieve", "hollows_hunter", "procdump", "strings64", "autoruns",
-  "tcpdump", "tshark", "dumpcap", "wireshark", "mitmproxy", "mitmdump",
-  "burpsuite", "zaproxy", "openssl", "certutil", "hashcat", "john", "hashid",
-  "hash-identifier", "cyberchef",
-  // generic utilities commonly needed mid-engagement
-  "python", "python3", "py", "pip", "pip3", "node", "ruby", "perl", "php",
-  "java", "javac", "go", "cargo", "gcc", "clang", "make", "cmake",
-  "git", "curl", "wget", "jq", "yq", "base64", "tar", "7z", "unzip", "zip",
-  "ssh", "scp", "rsync", "docker", "kubectl", "aws", "az", "gcloud",
-]);
-
-const TOOL_CATALOG = {
-  recon: ["nmap", "masscan", "naabu", "subfinder", "amass", "dnsx", "httpx", "katana", "gau", "waybackurls", "theHarvester", "shodan", "asnmap", "tlsx"],
-  web: ["ffuf", "gobuster", "dirsearch", "feroxbuster", "nuclei", "nikto", "wpscan", "sqlmap", "dalfox", "arjun", "hydra"],
-  ad_smb: ["enum4linux", "enum4linux-ng", "smbclient", "smbmap", "rpcclient", "nxc", "netexec", "certipy", "certipy-ad", "bloodhound-python", "evil-winrm", "kerbrute", "impacket-secretsdump", "impacket-psexec"],
-  binary: ["file", "strings", "nm", "objdump", "readelf", "rabin2", "r2", "radare2", "rizin", "rz-bin", "cutter", "analyzeHeadless", "gdb", "lldb", "checksec", "ropgadget", "ROPgadget", "ropper", "one_gadget", "seccomp-tools", "patchelf", "upx", "binwalk", "exiftool"],
-  mobile: ["apktool", "jadx", "dex2jar", "baksmali", "aapt", "adb", "frida", "frida-ps", "frida-trace", "objection", "javap", "jd-cli", "cfr", "ILSpyCmd", "de4dot"],
-  forensic: ["vol", "vol3", "volatility3", "yara", "capa", "floss", "pe-sieve", "procdump", "tshark", "tcpdump", "mitmproxy", "mitmdump", "openssl", "hashcat", "john", "hashid", "zsteg", "steghide"],
-  runtime: ["python", "python3", "node", "git", "curl", "jq", "docker", "chisel", "socat", "nc", "ncat", "ssh", "7z"],
-};
-
-/* ---------------- helpers ---------------- */
-
-function whichAll(names) {
-  const probe = isWin ? "where" : "which";
-  const out = {};
-  for (const n of names) {
-    const r = spawnSync(probe, [n], { encoding: "utf8", timeout: 8000 });
-    const p = r.status === 0 ? (r.stdout || "").split(/\r?\n/)[0]?.trim() : null;
-    out[n] = p && p.length ? p : null;
-  }
-  return out;
-}
-
-function engagementDir(cwd) {
-  const base = process.env.ZKALI_ENGAGEMENT_DIR
-    || (cwd ? resolve(cwd) : process.cwd());
-  const dir = join(base, ".zkali");
-  if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-  return dir;
-}
+const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
+const WARROOM_URI = "ui://zkali/warroom.html";
+const WARROOM_STATUS_URI = "zkali://warroom/status";
+const WARROOM_HTML_PATH = join(SCRIPT_DIR, "..", "ui", "warroom.html");
+const PANEL_META = { ui: { permissions: { clipboardWrite: {} } } };
+const MODEL_AND_APP = { ui: { visibility: ["model", "app"] } };
 
 function runProcess(cmd, args, opts = {}) {
   return new Promise((resolveP) => {
-    const timeoutMs = Math.min(Math.max(opts.timeoutMs ?? 120000, 1000), 900000);
+    const timeoutMs = Math.min(Math.max(opts.timeoutMs ?? 120_000, 1000), 900_000);
     const maxOut = Math.min(opts.maxOutputBytes ?? 256 * 1024, 2 * 1024 * 1024);
     const spawnOpts = {
-      cwd: opts.cwd ? resolve(opts.cwd) : process.cwd(),
+      cwd: resolveWorkspaceRoot(opts.cwd),
       env: { ...process.env, ...opts.env },
       shell: false,
       windowsHide: true,
@@ -109,7 +63,9 @@ function runProcess(cmd, args, opts = {}) {
     } catch (e) {
       return resolveP({ ok: false, error: `spawn failed: ${e.message}` });
     }
-    let out = Buffer.alloc(0), err = Buffer.alloc(0), truncated = false;
+    let out = Buffer.alloc(0);
+    let err = Buffer.alloc(0);
+    let truncated = false;
     const push = (buf, chunk) => {
       if (buf.length + chunk.length > maxOut) {
         truncated = true;
@@ -129,257 +85,212 @@ function runProcess(cmd, args, opts = {}) {
     child.on("close", (code, signal) => {
       clearTimeout(killer);
       resolveP({
-        ok: true, exitCode: code, signal: signal || null, truncated,
-        stdout: out.toString("utf8"), stderr: err.toString("utf8"),
+        ok: true,
+        exitCode: code,
+        signal: signal || null,
+        truncated,
+        stdout: out.toString("utf8"),
+        stderr: err.toString("utf8"),
       });
     });
   });
 }
 
-/* ---------------- zkali.crypto (pure JS workbench) ---------------- */
-
-function cryptoOp(op, p) {
-  const input = String(p.input ?? "");
-  switch (op) {
-    case "encode": case "decode": {
-      const enc = String(p.encoding || "base64");
-      if (op === "encode") {
-        const buf = Buffer.from(input, "utf8");
-        if (enc === "base64") return buf.toString("base64");
-        if (enc === "base64url") return buf.toString("base64url");
-        if (enc === "hex") return buf.toString("hex");
-        if (enc === "url") return encodeURIComponent(input);
-        if (enc === "binary") return [...buf].map((b) => b.toString(2).padStart(8, "0")).join(" ");
-        if (enc === "decimal") return [...buf].map((b) => b.toString(10)).join(" ");
-        if (enc === "rot13") return input.replace(/[a-zA-Z]/g, (c) => {
-          const b = c <= "Z" ? 65 : 97;
-          return String.fromCharCode(((c.charCodeAt(0) - b + 13) % 26) + b);
-        });
-        if (enc === "atbash") return input.replace(/[a-zA-Z]/g, (c) =>
-          c <= "Z" ? String.fromCharCode(155 - c.charCodeAt(0))
-                   : String.fromCharCode(219 - c.charCodeAt(0)));
-        if (enc === "morse") {
-          const M = { A:".-",B:"-...",C:"-.-.",D:"-..",E:".",F:"..-.",G:"--.",H:"....",I:"..",J:".---",K:"-.-",L:".-..",M:"--",N:"-.",O:"---",P:".--.",Q:"--.-",R:".-.",S:"...",T:"-",U:"..-",V:"...-",W:".--",X:"-..-",Y:"-.--",Z:"--..","0":"-----","1":".----","2":"..---","3":"...--","4":"....-","5":".....","6":"-....","7":"--...","8":"---..","9":"----."," ":"/" };
-          return input.toUpperCase().split("").map((c) => M[c] ?? c).join(" ");
-        }
-        throw new Error(`unknown encoding: ${enc}`);
-      }
-      if (enc === "base64" || enc === "base64url")
-        return Buffer.from(input.replace(/\s/g, ""), enc === "base64" ? "base64" : "base64url").toString("utf8");
-      if (enc === "hex") return Buffer.from(input.replace(/\s|0x/g, ""), "hex").toString("utf8");
-      if (enc === "url") return decodeURIComponent(input);
-      if (enc === "binary") return Buffer.from(input.trim().split(/\s+/).map((b) => parseInt(b, 2))).toString("utf8");
-      if (enc === "decimal") return Buffer.from(input.trim().split(/\s+/).map((b) => parseInt(b, 10))).toString("utf8");
-      if (enc === "morse") {
-        const M = { ".-":"A","-...":"B","-.-.":"C","-..":"D",".":"E","..-.":"F","--.":"G","....":"H","..":"I",".---":"J","-.-":"K",".-..":"L","--":"M","-.":"N","---":"O",".--.":"P","--.-":"Q",".-.":"R","...":"S","-":"T","..-":"U","...-":"V",".--":"W","-..-":"X","-.--":"Y","--..":"Z","-----":"0",".----":"1","..---":"2","...--":"3","....-":"4",".....":"5","-....":"6","--...":"7","---..":"8","----.":"9","/":" " };
-        return input.trim().split(/\s+/).map((t) => M[t] ?? t).join("");
-      }
-      throw new Error(`unknown encoding: ${enc}`);
-    }
-    case "hash": {
-      const algo = String(p.algorithm || "sha256").toLowerCase().replace(/-/g, "");
-      const digest = (a) => createHash(a).update(input, "utf8").digest("hex");
-      if (algo === "all")
-        return Object.fromEntries(["md5", "sha1", "sha224", "sha256", "sha384", "sha512"].map((a) => [a, digest(a)]));
-      return digest(algo);
-    }
-    case "xor": {
-      const keyHex = String(p.key || "");
-      const key = /^([0-9a-fA-F]{2})+$/.test(keyHex)
-        ? Buffer.from(keyHex, "hex")
-        : Buffer.from(keyHex, "utf8");
-      if (!key.length) throw new Error("empty xor key");
-      const data = p.input_hex
-        ? Buffer.from(String(p.input_hex).replace(/\s|0x/g, ""), "hex")
-        : Buffer.from(input, "utf8");
-      const out = Buffer.alloc(data.length);
-      for (let i = 0; i < data.length; i++) out[i] = data[i] ^ key[i % key.length];
-      return { hex: out.toString("hex"), text: out.toString("utf8") };
-    }
-    case "xor_brute": {
-      const data = p.input_hex
-        ? Buffer.from(String(p.input_hex).replace(/\s|0x/g, ""), "hex")
-        : Buffer.from(input, "utf8");
-      const ETAOIN = " etaoinshrdluETAOINSHRDLU";
-      const results = [];
-      for (let k = 0; k < 256; k++) {
-        const out = Buffer.alloc(data.length);
-        for (let i = 0; i < data.length; i++) out[i] = data[i] ^ k;
-        const s = out.toString("utf8");
-        const printable = [...s].filter((c) => c >= " " && c <= "~").length / Math.max(1, s.length);
-        if (printable > 0.85) {
-          const common = [...s].filter((c) => ETAOIN.includes(c)).length / Math.max(1, s.length);
-          const score = printable * 0.4 + common * 0.6;
-          results.push({ key: k, key_hex: k.toString(16).padStart(2, "0"), key_ascii: k >= 32 && k < 127 ? String.fromCharCode(k) : null, score: +score.toFixed(3), text: s.slice(0, 200) });
-        }
-      }
-      return results.sort((a, b) => b.score - a.score).slice(0, 20);
-    }
-    case "rot": {
-      const n = ((parseInt(p.amount ?? "13", 10) % 26) + 26) % 26;
-      return input.replace(/[a-zA-Z]/g, (c) => {
-        const b = c <= "Z" ? 65 : 97;
-        return String.fromCharCode(((c.charCodeAt(0) - b + n) % 26) + b);
-      });
-    }
-    case "caesar_brute": {
-      const rows = [];
-      for (let n = 1; n < 26; n++)
-        rows.push({ shift: n, text: cryptoOp("rot", { input, amount: n }).slice(0, 120) });
-      return rows;
-    }
-    case "freq": {
-      const total = input.length || 1;
-      const freq = {};
-      for (const c of input.toLowerCase()) if (/[a-z]/.test(c)) freq[c] = (freq[c] || 0) + 1;
-      const sorted = Object.entries(freq).sort((a, b) => b[1] - a[1])
-        .map(([c, n]) => ({ char: c, count: n, pct: +((n / total) * 100).toFixed(2) }));
-      let ic = 0;
-      for (const [, n] of Object.entries(freq)) ic += n * (n - 1);
-      const letters = Object.values(freq).reduce((a, b) => a + b, 0);
-      const indexOfCoincidence = letters > 1 ? +((ic / (letters * (letters - 1))).toFixed(4)) : 0;
-      return { total_chars: total, letter_count: letters, index_of_coincidence: indexOfCoincidence, top: sorted.slice(0, 15) };
-    }
-    case "jwt_decode": {
-      const parts = input.replace(/^Bearer\s+/i, "").split(".");
-      if (parts.length < 2) throw new Error("not a JWT");
-      const dec = (s) => JSON.parse(Buffer.from(s.replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8"));
-      return { header: dec(parts[0]), payload: dec(parts[1]), signature_hex: Buffer.from(parts[2].replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("hex") };
-    }
-    case "identify_hash": {
-      const h = input.trim();
-      const cands = [];
-      if (/^[0-9a-fA-F]{32}$/.test(h)) cands.push("md5", "ntlm", "md4");
-      if (/^[0-9a-fA-F]{40}$/.test(h)) cands.push("sha1", "ripemd160");
-      if (/^[0-9a-fA-F]{56}$/.test(h)) cands.push("sha224", "sha3-224");
-      if (/^[0-9a-fA-F]{64}$/.test(h)) cands.push("sha256", "sha3-256", "blake2s", "gost");
-      if (/^[0-9a-fA-F]{96}$/.test(h)) cands.push("sha384", "sha3-384");
-      if (/^[0-9a-fA-F]{128}$/.test(h)) cands.push("sha512", "sha3-512", "whirlpool");
-      if (/^\$2[aby]\$/.test(h)) cands.push("bcrypt");
-      if (h.startsWith("$6$")) cands.push("sha512crypt");
-      if (h.startsWith("$5$")) cands.push("sha256crypt");
-      if (h.startsWith("$1$")) cands.push("md5crypt");
-      if (h.startsWith("$argon2")) cands.push("argon2");
-      if (h.startsWith("$y$")) cands.push("yescrypt");
-      if (/^[a-f0-9]{32}:[a-f0-9]+$/i.test(h)) cands.push("md5(salt.pass) family");
-      return { input_len: h.length, candidates: cands.length ? cands : ["unknown — check hashid/hash-identifier"] };
-    }
-    case "int_convert": {
-      const v = input.trim();
-      let n;
-      if (/^0x[0-9a-f]+$/i.test(v)) n = BigInt(v);
-      else if (/^0b[01]+$/.test(v)) n = BigInt(v);
-      else if (/^-?\d+$/.test(v)) n = BigInt(v);
-      else throw new Error("not an integer");
-      const hex = (n < 0n ? -n : n).toString(16);
-      const bytes = Buffer.from(hex.length % 2 ? "0" + hex : hex, "hex");
-      return {
-        dec: n.toString(10), hex: "0x" + hex,
-        bytes_le_hex: Buffer.from(bytes).reverse().toString("hex"),
-        bytes_be_hex: bytes.toString("hex"),
-        u32_le: "0x" + Buffer.from(bytes.subarray(-4)).reverse().toString("hex").padStart(8, "0"),
-        ascii: [...bytes].map((b) => (b >= 32 && b < 127 ? String.fromCharCode(b) : ".")).join(""),
-      };
-    }
-    default:
-      throw new Error(`unknown crypto op: ${op}`);
-  }
-}
-
-/* ---------------- tool definitions ---------------- */
-
-const TOOLS = [
+export const TOOLS = [
   {
     name: "zkali_detect",
-    description: "扫描 PATH 中的安全工具（侦察/Web/AD/二进制/移动/取证/运行时），返回可用矩阵和绝对路径。开工第一步用它确定武器库。",
+    description: "毫秒级无子进程探测 PATH 中的 180+ 安全工具（recon/web/ad_smb/binary/mobile/forensic/cloud/runtime 八类），返回可用矩阵与绝对路径。",
     inputSchema: {
       type: "object",
       properties: {
-        categories: { type: "array", items: { type: "string", enum: Object.keys(TOOL_CATALOG) }, description: "只探测指定类别，缺省全部" },
-        extra: { type: "array", items: { type: "string" }, description: "额外要探测的命令名" },
+        categories: { type: "array", items: { type: "string", enum: Object.keys(TOOL_CATALOG) }, description: "仅探测指定类别，缺省全部八类" },
+        extra: { type: "array", items: { type: "string" }, description: "额外探测的命令名" },
       },
     },
+    _meta: MODEL_AND_APP,
   },
   {
     name: "zkali_run",
-    description: "执行白名单内的安全二进制（nmap/nuclei/ffuf/sqlmap/gdb/r2/jadx/frida/hashcat/openssl/python 等 150+）。参数走数组不经 shell，默认 120s 超时（上限 900s），输出超 256KB 截断并落盘。",
+    description: "受控执行白名单内的 180+ 安全工具（nmap/nuclei/ffuf/sqlmap/gdb/r2/ghidra/jadx/frida/volatility3/trivy/semgrep/hashcat/python 等）。参数数组直传不经 shell，默认 120s 超时（上限 900s），可落盘完整输出。",
     inputSchema: {
       type: "object",
       required: ["tool", "args"],
       properties: {
-        tool: { type: "string", description: "二进制名，必须在白名单内" },
-        args: { type: "array", items: { type: "string" }, description: "参数数组，不经过 shell" },
-        cwd: { type: "string", description: "工作目录（绝对路径）" },
-        timeout_ms: { type: "integer", description: "超时毫秒，默认 120000，上限 900000" },
+        tool: { type: "string", description: "白名单内的安全二进制名" },
+        args: { type: "array", items: { type: "string" }, description: "参数数组（严禁拼成单条 shell 字符串）" },
+        cwd: { type: "string", description: "工作目录" },
+        timeout_ms: { type: "integer", description: "超时毫秒（1000~900000）" },
         env: { type: "object", description: "附加环境变量" },
-        save_output: { type: "string", description: "把完整输出另存到 engagement 目录下该文件名" },
+        save_output: { type: "string", description: "将完整输出保存到 .zkali/output/<save_output>" },
       },
     },
   },
   {
-    name: "zkali_crypto",
-    description: "纯 JS CTF 密码/编码工作台：encode/decode(base64,hex,url,binary,decimal,rot13,atbash,morse)、hash(md5~sha512/all)、xor、xor_brute(单字节爆破)、rot、caesar_brute、freq(频率+重合指数)、jwt_decode、identify_hash、int_convert(整数↔字节序)。",
+    name: "zkali_http",
+    description: "零依赖战术 HTTP/API 安全发包器：支持任意 Method/Headers/Body、逐跳重定向追踪、TLS 证书与 SAN 旁站域名提取、安全响应头与 CORS 反射越权审计、正则提取及 HTTP/SOCKS5 代理隧道。",
     inputSchema: {
       type: "object",
-      required: ["op"],
+      required: ["url"],
       properties: {
-        op: { type: "string", enum: ["encode", "decode", "hash", "xor", "xor_brute", "rot", "caesar_brute", "freq", "jwt_decode", "identify_hash", "int_convert"] },
-        input: { type: "string" },
-        input_hex: { type: "string", description: "十六进制输入（xor/xor_brute 优先用它）" },
-        encoding: { type: "string" },
-        algorithm: { type: "string" },
-        key: { type: "string", description: "xor 密钥（hex 或明文）" },
-        amount: { type: "string", description: "rot 位移量" },
+        url: { type: "string", description: "目标 URL（缺省协议默认 https://）" },
+        method: { type: "string", description: "HTTP 方法（GET/POST/PUT/DELETE/PATCH/OPTIONS/HEAD）" },
+        headers: { description: "请求头对象 {\"Header\":\"Val\"} 或 \"K: V\" 数组" },
+        body: { description: "请求体字符串或 JSON 对象" },
+        proxy: { type: "string", description: "出口代理 http(s):// 或 socks5://[u:p@]host:port" },
+        follow_redirects: { type: "boolean", description: "是否跟随重定向（默认 true，最多 5 跳）" },
+        max_redirects: { type: "integer" },
+        insecure: { type: "boolean", description: "忽略自签名 TLS 证书错误（默认 true）" },
+        timeout_ms: { type: "integer", description: "超时毫秒（默认 15000）" },
+        extract_regex: { type: "string", description: "从响应正文中批量提取匹配项的正则表达式" },
+        preview_chars: { type: "integer", description: "返回正文预览字符上限（默认 16384）" },
       },
     },
+    _meta: MODEL_AND_APP,
   },
   {
-    name: "zkali_bootscope",
-    description: "Spring Boot 未授权路径探测（BootScope 引擎移植）：67 条 Actuator 2.x/1.x、Swagger/OpenAPI、knife4j、Druid 路径字典 + 绕过/URL 编码变体 + 基线校准（SPA 回退/软 404/统一拦截降噪）。对 Java/Spring 目标或未知 Web 目标做端点测绘时首选，产出 critical→info 分级命中与受保护端点清单。仅只读 GET、默认不带 Cookie；可配 HTTP/SOCKS5 代理出口。",
+    name: "zkali_recon_net",
+    description: "零依赖网络与域名侦察引擎（目标机未装 nmap/dig/subfinder 时亦可直接作业）：port_scan 高并发 TCP 端口探活与 Banner 抓取（内置 top25/web/internal_ad/cloud_k8s/database 预设或自定义端口范围）；dns_enum 全记录解析（A/AAAA/CNAME/MX/NS/TXT）与泛解析过滤子域枚举。",
     inputSchema: {
       type: "object",
       required: ["target"],
       properties: {
-        target: { type: "string", description: "BaseURL：https://host[:port][/context-path]，裸 host 默认走 https" },
-        proxy: { type: "string", description: "出口代理 http(s):// 或 socks5://[user:pass@]host:port" },
-        interval_s: { type: "number", description: "每个路径 fuzz 后的间隔秒（>0 强制串行，支持 0.3 等小数）" },
-        concurrency: { type: "integer", description: "并发数，默认 5" },
-        timeout_ms: { type: "integer", description: "单请求超时，默认 8000" },
-        budget: { type: "integer", description: "请求预算上限，默认 1000" },
-        no_bypass: { type: "boolean", description: "不跑绕过/编码变体，仅直连探测" },
-        headers: { type: "array", items: { type: "string" }, description: "附加请求头 \"K: V\" 数组（如 Cookie/Authorization）" },
-        insecure: { type: "boolean", description: "跳过 TLS 证书校验（自签目标）" },
-        save_report: { type: "boolean", description: "把 md/csv/json 三份报告落到 .zkali/output/bootscope-<ts>/" },
-        cwd: { type: "string", description: "engagement 目录定位基准（save_report 用）" },
+        op: { type: "string", enum: ["port_scan", "dns_enum"], description: "port_scan 或 dns_enum（默认 port_scan）" },
+        target: { type: "string", description: "主机/IP（port_scan）或根域名（dns_enum）" },
+        ports: { type: "string", description: `预设名（${Object.keys(PORT_PRESETS).join("/")}）或如 "22,80,443,8000-8100"` },
+        concurrency: { type: "integer", description: "并发连接数（默认 40，上限 200）" },
+        timeout_ms: { type: "integer", description: "单端口超时毫秒（默认 2000）" },
+        wordlist: { type: "array", items: { type: "string" }, description: "dns_enum 自定义子域前缀列表" },
+        resolvers: { type: "array", items: { type: "string" }, description: "自定义 DNS 服务器 IP 列表" },
       },
     },
+    _meta: MODEL_AND_APP,
   },
   {
-    name: "zkali_journal",
-    description: "向 engagement 作战日志（.zkali/journal/YYYY-MM-DD.md）追加带时间戳的条目：finding/note/command/ioc/credential。用于全程留痕与报告素材。",
+    name: "zkali_bootscope",
+    description: "Spring Boot / Java 微服务未授权端点扫描器（BootScope 引擎）：67 条 Actuator 1.x/2.x、Swagger/OpenAPI、knife4j、Druid 字典 + 权限绕过/URL 编码变体 + 随机基线降噪。支持 HTTP/SOCKS5 代理与三格式报告落盘。",
     inputSchema: {
       type: "object",
-      required: ["kind", "text"],
+      required: ["target"],
       properties: {
-        kind: { type: "string", enum: ["finding", "note", "command", "ioc", "credential", "todo"] },
-        text: { type: "string" },
-        target: { type: "string", description: "关联目标（主机/URL/二进制名）" },
+        target: { type: "string", description: "BaseURL：https://host[:port][/context-path]" },
+        proxy: { type: "string", description: "出口代理 http(s):// 或 socks5://[user:pass@]host:port" },
+        interval_s: { type: "number", description: "请求间隔秒（>0 强制串行）" },
+        concurrency: { type: "integer", description: "并发数，默认 5" },
+        timeout_ms: { type: "integer", description: "单请求超时毫秒，默认 8000" },
+        budget: { type: "integer", description: "请求预算上限，默认 1000" },
+        no_bypass: { type: "boolean", description: "关闭绕过变体，仅测标准路径" },
+        headers: { type: "array", items: { type: "string" }, description: "附加请求头 \"K: V\" 数组" },
+        insecure: { type: "boolean", description: "跳过 TLS 证书校验" },
+        save_report: { type: "boolean", description: "落盘 md/csv/json 报告至 .zkali/output/" },
         cwd: { type: "string" },
       },
     },
   },
+  {
+    name: "zkali_binary_inspect",
+    description: "零依赖二进制与安装包静态分诊引擎：支持 ELF32/64（PIE/NX/RELRO/Canary/Interp/段熵）、PE32/PE32+（ASLR/DEP/CFG/编译时间/RWX段熵/UPX·VMP壳特征）、Mach-O、APK/IPA/JAR/ZIP（查壳 360/梆梆/爱加密/乐固、识别 Flutter/IL2CPP/RN、敏感条目清单）、文件哈希及高价值字符串（URL/IP/危险API/密钥/Flag）提取。",
+    inputSchema: {
+      type: "object",
+      required: ["path"],
+      properties: {
+        path: { type: "string", description: "待分析的二进制/样本/APK/附件路径" },
+        max_bytes: { type: "integer", description: "最大读取字节（默认 16MB）" },
+        min_string_len: { type: "integer", description: "最短字符串长度（默认 5）" },
+      },
+    },
+    _meta: MODEL_AND_APP,
+  },
+  {
+    name: "zkali_secret_scan",
+    description: "高速密钥泄露与高危 SAST Sink 扫描器：递归扫描源码仓、解包资源或配置文件中的云厂商 AKSK（AWS/阿里云/腾讯云/GCP）、私钥 PEM、GitHub/GitLab/Slack/AI Token、JWT、数据库连接串及命令执行/反序列化/MyBatis 注入热点。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "待扫描的文件或目录路径（默认当前工作区）" },
+        include_sast: { type: "boolean", description: "是否同时扫描危险函数 Sink（默认 true）" },
+        max_files: { type: "integer", description: "最大扫描文件数（默认 800，上限 5000）" },
+      },
+    },
+    _meta: MODEL_AND_APP,
+  },
+  {
+    name: "zkali_crypto",
+    description: "零依赖密码学与编码工作台：encode/decode(base64,base64url,hex,url,url_all,html,unicode,binary,decimal,rot13,atbash,morse)、hash(crc32,md5~sha512,sha3-256,all)、hmac、aes_encrypt/aes_decrypt(cbc/ecb/gcm)、rc4、xor、xor_brute、rot、caesar_brute、freq/entropy(香农熵+重合指数)、jwt_decode、jwt_forge(alg:none/HS*)、identify_hash、int_convert。",
+    inputSchema: {
+      type: "object",
+      required: ["op"],
+      properties: {
+        op: {
+          type: "string",
+          enum: [
+            "encode", "decode", "hash", "hmac", "aes_encrypt", "aes_decrypt",
+            "rc4", "xor", "xor_brute", "rot", "caesar_brute", "freq",
+            "entropy", "jwt_decode", "jwt_forge", "identify_hash", "int_convert",
+          ],
+        },
+        input: { type: "string" },
+        input_hex: { type: "string", description: "十六进制输入" },
+        input_base64: { type: "string", description: "Base64 输入" },
+        encoding: { type: "string" },
+        algorithm: { type: "string" },
+        mode: { type: "string", description: "AES 模式：cbc / ecb / gcm" },
+        key: { type: "string", description: "密钥（明文，或 hex:... / b64:... 前缀）" },
+        iv: { type: "string", description: "IV（明文，或 hex:... / b64:... 前缀）" },
+        tag: { type: "string", description: "AES-GCM AuthTag（hex:... / b64:...）" },
+        amount: { type: "string", description: "rot 位移量" },
+        payload: { type: "object", description: "jwt_forge 载荷对象" },
+        header: { type: "object", description: "jwt_forge 自定义头部字段" },
+      },
+    },
+    _meta: MODEL_AND_APP,
+  },
+  {
+    name: "zkali_payload",
+    description: "授权安全测试载荷、评分与检测规则工作台：revshell（受控靶场反连命令对+PTY升级）、web_vectors（SQLi/SSTI/SSRF/XXE/LFI/XSS 验证向量）、cidr（子网掩码与主机范围计算）、cvss（标准 CVSS v3.1 向量精确算分）、detection_rule（生成 YARA / Sigma / Suricata 检测规则）。",
+    inputSchema: {
+      type: "object",
+      required: ["op"],
+      properties: {
+        op: { type: "string", enum: ["revshell", "web_vectors", "cidr", "cvss", "detection_rule"] },
+        lhost: { type: "string" },
+        lport: { type: "integer" },
+        variant: { type: "string" },
+        category: { type: "string", description: "web_vectors 类别：sqli/ssti/ssrf/xxe/lfi/xss" },
+        cidr: { type: "string", description: "如 10.10.10.0/24" },
+        vector: { type: "string", description: "CVSS v3.1 向量，如 CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H" },
+        format: { type: "string", enum: ["yara", "sigma", "suricata"] },
+        name: { type: "string" },
+        indicators: { type: "array", items: { type: "string" } },
+      },
+    },
+    _meta: MODEL_AND_APP,
+  },
+  {
+    name: "zkali_journal",
+    description: "作战日志与工作区生命周期管理（自动维护 .zkali/.gitignore 防止战利品误入 Git）：记录 finding/note/command/ioc/credential/todo，或用 kind='list' 读取历史记录，或用 kind='init_workspace' 初始化标准作战目录结构。",
+    inputSchema: {
+      type: "object",
+      required: ["kind"],
+      properties: {
+        kind: { type: "string", enum: ["finding", "note", "command", "ioc", "credential", "todo", "list", "init_workspace"] },
+        text: { type: "string", description: "写入日志条目正文（finding/note/command/ioc/credential/todo 必填）" },
+        target: { type: "string", description: "关联资产（主机/URL/样本名）" },
+        limit: { type: "integer", description: "kind='list' 时返回条数上限（默认 60）" },
+        cwd: { type: "string" },
+      },
+    },
+    _meta: MODEL_AND_APP,
+  },
 ];
 
-/* ---------------- dispatch ---------------- */
-
-async function callTool(name, args) {
+export async function callTool(name, args = {}) {
   switch (name) {
     case "zkali_detect": {
       const cats = args?.categories?.length ? args.categories : Object.keys(TOOL_CATALOG);
       const names = new Set();
       for (const c of cats) for (const n of TOOL_CATALOG[c] || []) names.add(n);
       for (const n of args?.extra || []) names.add(String(n));
-      const found = whichAll([...names]);
+      const found = whichAllFast([...names]);
       const matrix = {};
       for (const c of cats) {
         matrix[c] = {};
@@ -390,19 +301,21 @@ async function callTool(name, args) {
       return { available: avail, missing: names.size - avail, os: platform(), matrix };
     }
     case "zkali_run": {
-      const tool = String(args?.tool || "");
+      const tool = String(args?.tool || "").trim();
       const base = tool.replace(/\.(exe|bat|cmd|ps1)$/i, "");
-      if (!ALLOWLIST.has(tool) && !ALLOWLIST.has(base))
+      if (!ALLOWLIST.has(tool) && !ALLOWLIST.has(base)) {
         throw new Error(`tool not in allowlist: ${tool}`);
+      }
+      const resolvedBin = whichFast(tool) || whichFast(base) || tool;
       const targs = (args?.args || []).map(String);
-      if (targs.some((a) => typeof a !== "string"))
-        throw new Error("args must be strings");
-      const res = await runProcess(tool, targs, {
-        cwd: args?.cwd, timeoutMs: args?.timeout_ms, env: args?.env,
+      const res = await runProcess(resolvedBin, targs, {
+        cwd: args?.cwd,
+        timeoutMs: args?.timeout_ms,
+        env: args?.env,
       });
       if (!res.ok) return { ok: false, error: res.error };
       if (args?.save_output) {
-        const dir = join(engagementDir(args?.cwd), "output");
+        const dir = join(ensureZkaliDir(args?.cwd), "output");
         if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
         const f = join(dir, String(args.save_output).replace(/[/\\]/g, "_"));
         writeFileSync(f, `> ${tool} ${targs.join(" ")}\nexit=${res.exitCode}\n\n${res.stdout}\n--- stderr ---\n${res.stderr}`);
@@ -411,19 +324,24 @@ async function callTool(name, args) {
       res.command = `${tool} ${targs.join(" ")}`;
       return res;
     }
-    case "zkali_crypto":
-      return { op: args?.op, result: cryptoOp(String(args?.op), args || {}) };
+    case "zkali_http":
+      return await httpProbe(args);
+    case "zkali_recon_net":
+      return await reconNet(args);
     case "zkali_bootscope": {
       const target = String(args?.target || "").trim();
       if (!target) throw new Error("target is required");
-      const script = join(dirname(fileURLToPath(import.meta.url)), "zkali-bootscope.mjs");
+      const script = join(SCRIPT_DIR, "zkali-bootscope.mjs");
       if (!existsSync(script)) throw new Error("zkali-bootscope.mjs not found next to toolbox");
       const cliArgs = [script, target, "-q"];
       let reportDir = null;
       if (args?.save_report) {
-        reportDir = join(engagementDir(args?.cwd), "output", `bootscope-${Date.now()}`);
-        cliArgs.push("--json", join(reportDir, "findings.json"),
-          "--md", join(reportDir, "report.md"), "--csv", join(reportDir, "findings.csv"));
+        reportDir = join(ensureZkaliDir(args?.cwd), "output", `bootscope-${Date.now()}`);
+        cliArgs.push(
+          "--json", join(reportDir, "findings.json"),
+          "--md", join(reportDir, "report.md"),
+          "--csv", join(reportDir, "findings.csv"),
+        );
       }
       if (args?.proxy) cliArgs.push("--proxy", String(args.proxy));
       if (args?.interval_s != null) cliArgs.push("--interval", String(args.interval_s));
@@ -434,42 +352,88 @@ async function callTool(name, args) {
       if (args?.insecure) cliArgs.push("--insecure");
       cliArgs.push("--show-protected");
       for (const h of args?.headers || []) cliArgs.push("--header", String(h));
-      /* 预算换算时长上限：单请求 timeout × 请求数 / 并发，钳 [120s, 900s] */
       const budget = Math.min(Math.max(args?.budget ?? 1000, 1), 1000);
-      const perReq = Math.min(Math.max(args?.timeout_ms ?? 8000, 1000), 30000);
+      const perReq = Math.min(Math.max(args?.timeout_ms ?? 8000, 1000), 30_000);
       const conc = Math.max(args?.interval_s > 0 ? 1 : (args?.concurrency ?? 5), 1);
-      const waitMs = Math.min(Math.max(120000, Math.ceil((budget + 100) * perReq / conc)), 900000);
+      const waitMs = Math.min(Math.max(120_000, Math.ceil(((budget + 100) * perReq) / conc)), 900_000);
       const res = await runProcess(process.execPath, cliArgs, {
-        cwd: args?.cwd, timeoutMs: waitMs, maxOutputBytes: 2 * 1024 * 1024,
+        cwd: args?.cwd,
+        timeoutMs: waitMs,
+        maxOutputBytes: 2 * 1024 * 1024,
       });
       if (!res.ok) return { ok: false, error: res.error };
       let parsed;
-      try { parsed = JSON.parse(res.stdout); } catch {
-        return { ok: false, error: "scanner output unparseable", stdout_tail: res.stdout.slice(-2000), stderr_tail: res.stderr.slice(-2000), exitCode: res.exitCode };
+      try {
+        parsed = JSON.parse(res.stdout);
+      } catch {
+        return {
+          ok: false,
+          error: "scanner output unparseable",
+          stdout_tail: res.stdout.slice(-2000),
+          stderr_tail: res.stderr.slice(-2000),
+          exitCode: res.exitCode,
+        };
       }
-      if (reportDir) parsed.reports = { dir: reportDir, markdown: join(reportDir, "report.md"), csv: join(reportDir, "findings.csv"), json: join(reportDir, "findings.json") };
+      if (reportDir) {
+        parsed.reports = {
+          dir: reportDir,
+          markdown: join(reportDir, "report.md"),
+          csv: join(reportDir, "findings.csv"),
+          json: join(reportDir, "findings.json"),
+        };
+      }
       if (res.stderr && res.stderr.trim()) parsed.stderr_tail = res.stderr.trim().slice(-1000);
       return parsed;
     }
+    case "zkali_binary_inspect":
+      return binaryInspect(args);
+    case "zkali_secret_scan":
+      return secretScan({ ...args, path: args?.path || resolveWorkspaceRoot(args?.cwd) });
+    case "zkali_crypto":
+      return { op: args?.op, result: cryptoOp(String(args?.op), args || {}) };
+    case "zkali_payload":
+      return { op: args?.op, result: payloadOp(String(args?.op), args || {}) };
     case "zkali_journal": {
-      const dir = join(engagementDir(args?.cwd), "journal");
-      if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-      const day = new Date().toISOString().slice(0, 10);
-      const f = join(dir, `${day}.md`);
-      const ts = new Date().toISOString().slice(11, 19);
-      const tgt = args?.target ? ` [${args.target}]` : "";
-      appendFileSync(f, `- ${ts} **${String(args?.kind).toUpperCase()}**${tgt} — ${String(args?.text)}\n`);
-      return { logged: f, line: `${ts} ${args?.kind}${tgt}` };
+      const kind = String(args?.kind || "note");
+      if (kind === "init_workspace") return initEngagementWorkspace(args?.cwd);
+      if (kind === "list") return readJournalEntries(args?.cwd, args?.limit || 60);
+      if (!args?.text) throw new Error("text is required when writing a journal entry");
+      return appendJournalEntry({ cwd: args?.cwd, kind, text: args.text, target: args?.target });
     }
     default:
       throw new Error(`unknown tool: ${name}`);
   }
 }
 
-/* ---------------- MCP stdio loop ---------------- */
+export function readResource(uri) {
+  if (uri === WARROOM_URI) {
+    const html = readFileSync(WARROOM_HTML_PATH, "utf8");
+    return {
+      contents: [
+        {
+          uri: WARROOM_URI,
+          mimeType: "text/html;profile=mcp-app",
+          text: html,
+          _meta: PANEL_META,
+        },
+      ],
+    };
+  }
+  if (uri === WARROOM_STATUS_URI || uri.startsWith(`${WARROOM_STATUS_URI}?`)) {
+    const status = buildWarRoomStatus();
+    return {
+      contents: [
+        {
+          uri,
+          mimeType: "application/json",
+          text: JSON.stringify(status),
+        },
+      ],
+    };
+  }
+  throw new Error(`unknown resource uri: ${uri}`);
+}
 
-// __zcode-plugin-host 启动形态：宿主 import 本文件后调用 main()；独立 `node` 直跑也走
-// main()。started 哨兵保证宿主「import → main()」双触发时 stdin 只绑定一次。
 let started = false;
 export function main() {
   if (started) return;
@@ -482,7 +446,7 @@ export function main() {
     while ((idx = buf.indexOf("\n")) >= 0) {
       const line = buf.slice(0, idx).trim();
       buf = buf.slice(idx + 1);
-      if (line) handle(line);
+      if (line) void handle(line);
     }
   });
   process.stderr.write(`[zkali-toolbox] ${SERVER.name} v${SERVER.version} ready (${platform()})\n`);
@@ -492,7 +456,7 @@ async function handle(line) {
   let msg;
   try { msg = JSON.parse(line); } catch { return; }
   const { id, method, params } = msg;
-  if (id === undefined) return; // notification — ignore
+  if (id === undefined) return;
   const reply = (result) => send({ jsonrpc: "2.0", id, result });
   const fail = (code, message) => send({ jsonrpc: "2.0", id, error: { code, message } });
   try {
@@ -500,9 +464,10 @@ async function handle(line) {
       case "initialize":
         return reply({
           protocolVersion: params?.protocolVersion || "2024-11-05",
-          capabilities: { tools: {} },
+          capabilities: { tools: {}, resources: {} },
           serverInfo: SERVER,
-          instructions: "zkali-toolbox: security engagement toolbox. Start with zkali_detect to map available binaries; use zkali_run for allowlisted tools, zkali_bootscope for Spring Boot/API endpoint discovery (actuator/swagger/druid unauth probing), zkali_crypto for CTF crypto, zkali_journal for findings.",
+          instructions:
+            "zkali-toolbox v2: zero-dependency security workbench. Use zkali_detect / zkali_run for host binaries, zkali_http for API/Web repeating & TLS/CORS audit, zkali_recon_net for TCP port/DNS/subdomain scanning, zkali_bootscope for Spring Boot endpoints, zkali_binary_inspect for ELF/PE/APK triage, zkali_secret_scan for secrets/SAST, zkali_crypto & zkali_payload for crypto/CVSS/rules, and zkali_journal for engagement logging.",
         });
       case "ping":
         return reply({});
@@ -510,24 +475,48 @@ async function handle(line) {
         return reply({ tools: TOOLS });
       case "tools/call": {
         const result = await callTool(params?.name, params?.arguments || {});
-        return reply({ content: [{ type: "text", text: JSON.stringify(result, null, 2) }] });
+        return reply({
+          content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
+          structuredContent: typeof result === "object" && result !== null ? result : { value: result },
+        });
       }
-      case "resources/list": return reply({ resources: [] });
-      case "prompts/list": return reply({ prompts: [] });
+      case "resources/list":
+        return reply({
+          resources: [
+            {
+              uri: WARROOM_URI,
+              name: "zkali War Room",
+              description: "zkali 网安团队战术态势、发现日志、密码载荷台与小队快派面板",
+              mimeType: "text/html;profile=mcp-app",
+              _meta: PANEL_META,
+            },
+            {
+              uri: WARROOM_STATUS_URI,
+              name: "zkali Engagement Status",
+              mimeType: "application/json",
+            },
+          ],
+        });
+      case "resources/templates/list":
+        return reply({ resourceTemplates: [] });
+      case "resources/read":
+        return reply(readResource(String(params?.uri || "")));
+      case "prompts/list":
+        return reply({ prompts: [] });
       default:
         return fail(-32601, `method not found: ${method}`);
     }
   } catch (e) {
-    if (method === "tools/call")
+    if (method === "tools/call") {
       return reply({ content: [{ type: "text", text: `error: ${e.message}` }], isError: true });
+    }
     return fail(-32603, e.message);
   }
 }
 
 function send(obj) {
-  process.stdout.write(JSON.stringify(obj) + "\n");
+  process.stdout.write(`${JSON.stringify(obj)}\n`);
 }
 
-// 直跑（node / __zcode-plugin-host 都会把 argv[1] 指向本文件）时立即进入 stdio loop。
 const invokedPath = process.argv[1] ? resolve(process.argv[1]) : "";
 if (invokedPath && invokedPath === fileURLToPath(import.meta.url)) main();
