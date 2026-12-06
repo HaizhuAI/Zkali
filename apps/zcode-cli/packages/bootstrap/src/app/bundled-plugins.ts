@@ -58,6 +58,8 @@ const includedTopLevelPaths = new Set([
   "scripts",
   "skills",
   "templates",
+  // 零构建 UI 插件（如 zkali War Room）将 MCP App HTML 放在顶层 ui/。
+  "ui",
 ]);
 
 interface OfficialPluginSeedFile {

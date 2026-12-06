@@ -529,6 +529,7 @@ const includedTopLevelPaths = new Set([
   "scripts",
   "skills",
   "templates",
+  "ui",
 ]);
 
 const shouldIncludePluginFile = (relativePath) => {

@@ -224,7 +224,7 @@ test("zkali plugin manifests, SEA seed paths, and all 12 ZCode v4 agent profiles
   const { OFFICIAL_PLUGIN_DEFINITIONS } = await import(
     "../../bootstrap/dist/app/official-plugin-definitions.js"
   );
-  const { officialSeaPlugins } = await import(
+  const { collectSeaOfficialPluginAssets, officialSeaPlugins } = await import(
     "../../cli/scripts/sea-official-plugin-assets.mjs"
   );
   const zkaliDef = OFFICIAL_PLUGIN_DEFINITIONS.find((d) => d.name === "zkali");
@@ -236,6 +236,25 @@ test("zkali plugin manifests, SEA seed paths, and all 12 ZCode v4 agent profiles
   assert.equal(zkaliDef.requiredSeedPaths.length, 52);
   for (const rel of zkaliDef.requiredSeedPaths) {
     assert.equal(existsSync(join(PLUGIN_ROOT, rel)), true, `missing seed path: ${rel}`);
+  }
+
+  const seaStageDir = mkdtempSync(join(tmpdir(), "zkali-sea-stage-"));
+  try {
+    const { manifest: seaManifest } = await collectSeaOfficialPluginAssets({
+      root: join(PLUGIN_ROOT, "../.."),
+      stagingDirectory: seaStageDir,
+    });
+    const zkaliCollected = seaManifest.plugins.find((p) => p.name === "zkali");
+    assert.ok(zkaliCollected, "missing zkali in collected SEA manifest");
+    for (const rel of zkaliDef.requiredSeedPaths) {
+      assert.equal(
+        zkaliCollected.files.some((f) => f.path === rel),
+        true,
+        `SEA collector dropped requiredSeedPath: ${rel}`,
+      );
+    }
+  } finally {
+    rmSync(seaStageDir, { recursive: true, force: true });
   }
 
   const { parseAgentProfileFromMarkdown } = await import(
